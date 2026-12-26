@@ -1,3 +1,4 @@
+pub mod echo_scene;
 pub mod freeplay;
 pub mod menu_scene;
 pub mod playing_scene;

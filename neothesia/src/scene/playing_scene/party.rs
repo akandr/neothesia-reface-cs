@@ -128,6 +128,62 @@ impl Actor {
     }
 }
 
+/// Professor Fałsz, who loses energy with every good note
+struct Boss {
+    notes: u32,
+    /// 0..=1
+    energy: f32,
+    /// What the bar shows, goes after `energy`
+    shown: f32,
+    since_hit: f32,
+    /// Set once the song is over
+    defeated: Option<bool>,
+}
+
+impl Boss {
+    /// Never lose before the last note, it is supposed to be the final blow
+    const LEAST: f32 = 0.03;
+    /// Corresponds to two stars
+    const DEFEATED_BELOW: f32 = 0.35;
+
+    fn new(notes: u32) -> Self {
+        Self {
+            notes: notes.max(1),
+            energy: 1.0,
+            shown: 1.0,
+            since_hit: 10.0,
+            defeated: None,
+        }
+    }
+
+    fn apply(&mut self, feedback: &Feedback) {
+        let step = 1.0 / self.notes as f32;
+        match feedback {
+            Feedback::Hit(_) => {
+                self.energy = (self.energy - step).max(Self::LEAST);
+                self.since_hit = 0.0;
+            }
+            Feedback::Miss(_) => self.energy = (self.energy + step * 0.5).min(1.0),
+        }
+    }
+
+    fn finish(&mut self) -> bool {
+        let defeated = self.energy <= Self::DEFEATED_BELOW;
+        if defeated {
+            self.energy = 0.0;
+        }
+        self.defeated = Some(defeated);
+        defeated
+    }
+}
+
+/// Two players share the keyboard
+struct Duet {
+    /// The first key of the second player, and where it is on the screen
+    split: u8,
+    points: [u32; 2],
+}
+
 pub struct Party {
     stage: PartyStageRenderer,
     images: ImageRenderer,
@@ -136,16 +192,67 @@ pub struct Party {
 
     score: Score,
     has_player: bool,
+    /// Of the window
+    width: f32,
     time: f32,
     /// Smoothed values
     energy: f32,
     gloom: f32,
+    villain_presence: f32,
     fever: f32,
     since_hit: f32,
     /// Zipek sprints across the screen every ten hits in a row
     dash: Option<f32>,
     popups: Vec<Popup>,
     results_for: Option<f32>,
+    boss: Option<Boss>,
+    duet: Option<Duet>,
+}
+
+/// Same as the notes
+const PLAYER_COLORS: [[u8; 3]; 2] = [[93, 188, 255], [255, 146, 81]];
+
+fn boss_bar(ui: &mut nuon::Ui, win_w: f32, boss: &Boss) {
+    let (w, h) = ((win_w * 0.34).min(360.0), 22.0);
+    let (x, y) = ((win_w - w) / 2.0, 82.0);
+    let gap = 3.0;
+
+    nuon::quad()
+        .pos(x, y)
+        .size(w, h)
+        .color([24, 14, 62, 225])
+        .border_radius([h / 2.0; 4])
+        .border_color([255, 255, 255])
+        .border_width(2.0)
+        .build(ui);
+
+    // Any narrower would not look round
+    let bar_h = h - gap * 2.0;
+    let bar_w = (w - gap * 2.0) * boss.shown;
+    if bar_w >= bar_h {
+        let color = match boss.shown {
+            e if e > 0.5 => [190, 70, 230],
+            e if e > 0.25 => [255, 140, 50],
+            _ => [255, 70, 80],
+        };
+        nuon::quad()
+            .pos(x + gap, y + gap)
+            .size(bar_w, bar_h)
+            .color(if boss.since_hit < 0.08 {
+                [255; 3]
+            } else {
+                color
+            })
+            .border_radius([bar_h / 2.0; 4])
+            .build(ui);
+    }
+    nuon::label()
+        .text(locals::party::villain())
+        .font_size(14.0)
+        .pos(x, y)
+        .size(w, h)
+        .bold(true)
+        .build(ui);
 }
 
 macro_rules! art {
@@ -167,15 +274,43 @@ impl Party {
             villain: Actor::new(ctx, art!("falsz_grump"), art!("falsz_laugh")),
             score: Score::new(),
             has_player,
+            width: 0.0,
             time: 0.0,
             energy: 0.4,
             gloom: 0.0,
+            villain_presence: 0.0,
             fever: 0.0,
             since_hit: 10.0,
             dash: None,
             popups: Vec::new(),
             results_for: None,
+            boss: None,
+            duet: None,
         }
+    }
+
+    /// `notes` is how many there are to play
+    pub fn with_boss(mut self, notes: usize) -> Self {
+        self.boss = Some(Boss::new(notes as u32));
+        self
+    }
+
+    /// `split` is the first key of the second player
+    pub fn with_duet(mut self, split: u8) -> Self {
+        self.duet = Some(Duet {
+            split,
+            points: [0; 2],
+        });
+        self
+    }
+
+    pub fn duet_split(&self) -> Option<u8> {
+        self.duet.as_ref().map(|duet| duet.split)
+    }
+
+    /// Something good happened that was not a note
+    pub fn dash(&mut self) {
+        self.dash = Some(0.0);
     }
 
     pub fn feedback(&mut self, events: Vec<Feedback>, key_info: impl Fn(u8) -> Option<KeyInfo>) {
@@ -186,6 +321,13 @@ impl Party {
         for event in events {
             let points = self.score.points;
             self.score.apply(&event);
+            if let Some(boss) = &mut self.boss {
+                boss.apply(&event);
+            }
+            if let (Some(duet), Feedback::Hit(note)) = (&mut self.duet, &event) {
+                let player = usize::from(*note >= duet.split);
+                duet.points[player] += self.score.points - points;
+            }
 
             match event {
                 Feedback::Hit(note) => {
@@ -216,7 +358,16 @@ impl Party {
         if !self.has_player || self.score.hits + self.score.misses == 0 {
             return true;
         }
-        self.results_for.get_or_insert(0.0);
+        if self.results_for.is_none() {
+            self.results_for = Some(0.0);
+            if let Some(boss) = &mut self.boss
+                && boss.finish()
+            {
+                for i in 1..=5 {
+                    self.stage.burst(self.width * i as f32 / 6.0, Burst::Miss);
+                }
+            }
+        }
         self.results_for.is_some_and(|t| t > RESULTS_TIME)
     }
 
@@ -224,6 +375,12 @@ impl Party {
     pub fn resume_after_results(&mut self) {
         if self.results_for.take().is_some() {
             self.score = Score::new();
+            if let Some(boss) = &mut self.boss {
+                *boss = Boss::new(boss.notes);
+            }
+            if let Some(duet) = &mut self.duet {
+                duet.points = [0; 2];
+            }
         }
     }
 
@@ -247,7 +404,12 @@ impl Party {
         let win = ctx.window_state.logical_size;
 
         self.time += delta;
+        self.width = win.width;
         self.since_hit += delta;
+        if let Some(boss) = &mut self.boss {
+            boss.since_hit += delta;
+            boss.shown += (boss.energy - boss.shown) * (1.0 - (-6.0 * delta).exp());
+        }
 
         let results = self.is_showing_results();
         let villain = self.score.villain_wins() && !results;
@@ -348,14 +510,25 @@ impl Party {
 
         // Flies in from above on the left, and leaves the same way
         let bob = (self.time * 2.3).sin() * 0.05 + 0.12;
-        let y = floor * (0.62 + bob) * self.gloom - size * 0.3 * (1.0 - self.gloom);
-        self.villain.place(
-            (self.time * 1.7).sin() > -0.3,
-            w * 0.24 + (self.time * 1.3).sin() * w * 0.04,
-            y,
-            size * 1.35,
-            (self.time * 9.0).sin() * 0.02,
-        );
+        let mut presence = self.gloom;
+        let mut laughs = (self.time * 1.7).sin() > -0.3;
+        let mut x = w * 0.24 + (self.time * 1.3).sin() * w * 0.04;
+        if let Some(boss) = &self.boss {
+            let since_end = self.results_for.unwrap_or_default();
+            presence = match boss.defeated {
+                Some(true) => (1.0 - since_end * 0.8).max(0.0),
+                // Has a good laugh first
+                Some(false) => (2.5 - since_end * 0.6).clamp(0.0, 1.0),
+                None => (self.time * 0.8).min(1.0),
+            };
+            let hurt = (1.0 - boss.since_hit / 0.35).max(0.0);
+            x += hurt * (self.time * 70.0).sin() * 9.0;
+            laughs = boss.defeated == Some(false) || (villain && hurt == 0.0);
+        }
+        self.villain_presence = presence;
+        let y = floor * (0.62 + bob) * presence - size * 0.3 * (1.0 - presence);
+        self.villain
+            .place(laughs, x, y, size * 1.35, (self.time * 9.0).sin() * 0.02);
     }
 
     fn hud(&self, ui: &mut nuon::Ui, w: f32) {
@@ -378,6 +551,17 @@ impl Party {
         if !self.is_showing_results() {
             let points = locals::party::points(self.score.points);
             label(ui, w - 290.0, 82.0, 28.0, [255, 221, 87], points);
+
+            if let Some(boss) = &self.boss {
+                boss_bar(ui, w, boss);
+            }
+            if let Some(duet) = &self.duet {
+                for (player, points) in duet.points.into_iter().enumerate() {
+                    let y = 82.0 + 32.0 * player as f32;
+                    let text = locals::party::player(player + 1, points);
+                    label(ui, 10.0, y, 24.0, PLAYER_COLORS[player], text);
+                }
+            }
         }
 
         if self.score.combo >= 3 && !self.is_showing_results() {
@@ -401,7 +585,8 @@ impl Party {
                 _ => None,
             };
             if let Some(cheer) = cheer {
-                label(ui, w / 2.0 - 140.0, 90.0, 34.0, [255, 255, 255], cheer);
+                let y = if self.boss.is_some() { 106.0 } else { 90.0 };
+                label(ui, w / 2.0 - 140.0, y, 34.0, [255, 255, 255], cheer);
             }
         }
     }
@@ -450,7 +635,12 @@ impl Party {
                 .build(ui);
         };
 
-        line(ui, 14.0, 32.0, [255, 255, 255], locals::party::finished());
+        let title = match self.boss.as_ref().and_then(|boss| boss.defeated) {
+            Some(true) => locals::party::boss_defeated(),
+            Some(false) => locals::party::boss_escaped(),
+            None => locals::party::finished(),
+        };
+        line(ui, 14.0, 32.0, [255, 255, 255], title);
 
         for i in 0..3 {
             // Stars light up one by one
@@ -467,7 +657,21 @@ impl Party {
 
         let summary =
             locals::party::summary(self.score.points, self.score.hits, self.score.best_combo);
-        line(ui, 128.0, 20.0, [190, 220, 255], summary);
+        let dy = if self.duet.is_some() { 114.0 } else { 128.0 };
+        line(ui, dy, 20.0, [190, 220, 255], summary);
+
+        if let Some(duet) = &self.duet {
+            for (player, points) in duet.points.into_iter().enumerate() {
+                nuon::label()
+                    .text(locals::party::player(player + 1, points))
+                    .font_size(20.0)
+                    .pos(x + player as f32 * w / 2.0, y + dy + 32.0)
+                    .size(w / 2.0, 40.0)
+                    .color(PLAYER_COLORS[player])
+                    .bold(true)
+                    .build(ui);
+            }
+        }
     }
 
     pub fn render_background<'a>(&'a self, rpass: &mut wgpu_jumpstart::RenderPass<'a>) {
@@ -475,7 +679,7 @@ impl Party {
         for actor in &self.crew {
             self.images.render(rpass, actor.image());
         }
-        if self.gloom > 0.02 {
+        if self.villain_presence > 0.02 {
             self.images.render(rpass, self.villain.image());
         }
     }
@@ -501,6 +705,28 @@ mod tests {
         assert!(score.villain_wins());
         score.apply(&Feedback::Hit(60));
         assert!(!score.villain_wins());
+    }
+
+    #[test]
+    fn boss_waits_for_the_last_note_and_falls_with_two_stars() {
+        for (misses_every, defeated) in [(0, true), (2, true), (1, false)] {
+            let mut boss = Boss::new(60);
+            let mut score = Score::new();
+            for note in 0..60 {
+                let hit = Feedback::Hit(60);
+                boss.apply(&hit);
+                score.apply(&hit);
+                assert!(boss.energy > 0.0);
+                if misses_every > 0 && note % misses_every == 0 {
+                    for _ in 0..3 - misses_every {
+                        boss.apply(&Feedback::Miss(61));
+                        score.apply(&Feedback::Miss(61));
+                    }
+                }
+            }
+            assert_eq!(boss.finish(), defeated, "{} stars", score.stars());
+            assert_eq!(score.stars() >= 2, defeated);
+        }
     }
 
     #[test]

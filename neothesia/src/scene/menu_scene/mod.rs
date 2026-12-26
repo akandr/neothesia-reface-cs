@@ -188,8 +188,10 @@ impl MenuScene {
         let win_h = ctx.window_state.logical_size.height;
 
         let w = 450.0;
-        let h = 80.0;
-        let gap = 10.0;
+        // Four rows have to fit into the smallest window
+        let h = 60.0;
+        let gap = 6.0;
+        let half_w = (w - gap) / 2.0;
 
         let logo_w = 650.0;
         let logo_h = 118.0;
@@ -221,17 +223,53 @@ impl MenuScene {
 
                         if neo_btn()
                             .size(w, h)
+                            .label(locals::menu::echo_game())
+                            .build(ui)
+                        {
+                            state::echo(&self.state, ctx);
+                        }
+
+                        nuon::translate().y(h + gap).add_to_current(ui);
+
+                        if neo_btn()
+                            .size(half_w, h)
+                            .label(locals::menu::duet())
+                            .on(ctx.mode.duet)
+                            .build(ui)
+                        {
+                            ctx.mode.duet = !ctx.mode.duet;
+                        }
+
+                        nuon::translate().x(half_w + gap).build(ui, |ui| {
+                            if neo_btn()
+                                .size(half_w, h)
+                                .label(locals::menu::boss())
+                                .on(ctx.mode.boss)
+                                .build(ui)
+                            {
+                                ctx.mode.boss = !ctx.mode.boss;
+                            }
+                        });
+
+                        nuon::translate().y(h + gap).add_to_current(ui);
+
+                        if neo_btn()
+                            .size(half_w, h)
                             .label(locals::menu::settings())
                             .build(ui)
                         {
                             self.state.go_to(Page::Settings);
                         }
 
-                        nuon::translate().y(h + gap).add_to_current(ui);
-
-                        if neo_btn().size(w, h).label(locals::menu::exit()).build(ui) {
-                            self.state.go_back();
-                        }
+                        nuon::translate().x(half_w + gap).build(ui, |ui| {
+                            if neo_btn()
+                                .size(half_w, h)
+                                .label(locals::menu::exit())
+                                .build(ui)
+                            {
+                                self.state.go_back();
+                            }
+                        });
                     });
             });
 
@@ -433,8 +471,10 @@ impl Scene for MenuScene {
             }
             _ => {}
         }
-        ctx.output_manager
-            .connection()
-            .midi_event(channel.into(), *message);
+        if !ctx.input_manager.plays_by_itself() {
+            ctx.output_manager
+                .connection()
+                .midi_event(channel.into(), *message);
+        }
     }
 }

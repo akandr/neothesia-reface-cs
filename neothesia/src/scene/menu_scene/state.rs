@@ -149,6 +149,14 @@ pub fn play(data: &UiState, ctx: &mut Context) {
         .ok();
 }
 
+pub fn echo(data: &UiState, ctx: &mut Context) {
+    connect_io(data, ctx);
+
+    ctx.proxy
+        .send_event(NeothesiaEvent::Echo(data.song.clone()))
+        .ok();
+}
+
 pub fn freeplay(data: &UiState, ctx: &mut Context) {
     connect_io(data, ctx);
 

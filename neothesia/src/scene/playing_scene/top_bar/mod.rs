@@ -1,6 +1,6 @@
 use std::time::{Duration, Instant};
 
-use crate::{NeothesiaEvent, context::Context, icons};
+use crate::{NeothesiaEvent, context::Context, icons, locals};
 
 use super::{
     PlayingScene, SongSounds,
@@ -157,7 +157,7 @@ impl TopBar {
     fn panel_left(this: &mut PlayingScene, ctx: &mut Context, ui: &mut nuon::Ui) {
         if Self::button().icon(icons::left_arrow_icon()).build(ui) {
             ctx.proxy
-                .send_event(NeothesiaEvent::MainMenu(Some(this.player.song().clone())))
+                .send_event(NeothesiaEvent::MainMenu(Some(this.original_song.clone())))
                 .ok();
         }
     }
@@ -240,6 +240,19 @@ impl TopBar {
                     .build(ui)
                 {
                     this.player.pause_resume();
+                }
+
+                if !this.player.song().has_band() {
+                    return;
+                }
+                nuon::translate().x(-34.0).add_to_current(ui);
+
+                let volume = ctx.config.band_volume();
+                if Self::button().icon(icons::volume_icon(volume)).build(ui) {
+                    let volume = (volume + 1) % 4;
+                    ctx.config.set_band_volume(volume);
+                    this.player.set_band_volume(super::band_volume(ctx));
+                    this.toast_manager.toast(locals::playing::band(volume));
                 }
             });
     }

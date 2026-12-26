@@ -267,6 +267,22 @@ impl Config {
         self.synth.audio_gain = gain.max(0.0);
     }
 
+    pub fn band_volume(&self) -> u8 {
+        self.synth.band_volume.min(3)
+    }
+
+    pub fn set_band_volume(&mut self, volume: u8) {
+        self.synth.band_volume = volume.min(3);
+    }
+
+    pub fn echo_record(&self) -> u32 {
+        self.history.echo_record
+    }
+
+    pub fn set_echo_record(&mut self, notes: u32) {
+        self.history.echo_record = notes;
+    }
+
     pub fn animation_offset(&self) -> f32 {
         self.waterfall.animation_offset
     }

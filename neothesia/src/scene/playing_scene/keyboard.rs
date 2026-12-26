@@ -136,6 +136,20 @@ impl Keyboard {
         }
     }
 
+    /// Lights up the key as if it was played by a song
+    pub fn set_pressed_by_file(&mut self, key: u8, color: Option<&ColorSchemaV1>) {
+        if !self.range().contains(key) {
+            return;
+        }
+        let id = (key - self.range().start()) as usize;
+        let state = &mut self.renderer.key_states_mut()[id];
+        match color {
+            Some(color) => state.pressed_by_file_on(color),
+            None => state.pressed_by_file_off(),
+        }
+        self.renderer.invalidate_quad_cache();
+    }
+
     pub fn file_midi_events(&mut self, config: &Config, events: &[&midi_file::MidiEvent]) {
         let range_start = self.range().start() as usize;
 

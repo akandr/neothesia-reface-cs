@@ -53,6 +53,12 @@ impl InputManager {
         self.current_connection.as_ref().map(|(port, _)| port)
     }
 
+    /// The keyboard has its own voice, so there is no need to double what is played on it
+    pub fn plays_by_itself(&self) -> bool {
+        self.connected_port()
+            .is_some_and(crate::reface_cs::is_reface_cs)
+    }
+
     pub fn inputs(&self) -> Vec<midi_io::MidiInputPort> {
         self.input.inputs()
     }

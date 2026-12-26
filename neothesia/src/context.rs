@@ -10,6 +10,13 @@ use winit::event_loop::EventLoopProxy;
 
 use winit::window::Window;
 
+/// How to play, stays until the app is closed
+#[derive(Debug, Default, Clone, Copy)]
+pub struct GameMode {
+    pub duet: bool,
+    pub boss: bool,
+}
+
 pub struct Context {
     pub window: Arc<Window>,
 
@@ -23,6 +30,7 @@ pub struct Context {
     pub output_manager: OutputManager,
     pub input_manager: InputManager,
     pub config: Config,
+    pub mode: GameMode,
 
     pub proxy: EventLoopProxy<NeothesiaEvent>,
 
@@ -69,6 +77,7 @@ impl Context {
             output_manager: Default::default(),
             input_manager: InputManager::new(proxy.clone()),
             config,
+            mode: GameMode::default(),
             proxy,
             frame_timestamp: std::time::Instant::now(),
 

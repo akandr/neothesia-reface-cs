@@ -34,6 +34,8 @@ pub enum NeothesiaEvent {
     /// Go to playing scene
     Play(song::Song),
     FreePlay(Option<song::Song>),
+    /// Repeating melodies, the song is only to come back to
+    Echo(Option<song::Song>),
     /// Go to main menu scene
     MainMenu(Option<song::Song>),
     MidiInput {
@@ -161,6 +163,10 @@ impl Neothesia {
             }
             NeothesiaEvent::FreePlay(song) => {
                 let to = scene::freeplay::FreeplayScene::new(&mut self.context, song);
+                self.game_scene = Box::new(to);
+            }
+            NeothesiaEvent::Echo(song) => {
+                let to = scene::echo_scene::EchoScene::new(&mut self.context, song);
                 self.game_scene = Box::new(to);
             }
             NeothesiaEvent::MainMenu(song) => {

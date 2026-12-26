@@ -28,6 +28,16 @@ impl SongSounds {
         this
     }
 
+    /// For playing without any song, `None` if we do not know how to play on the synthesizer
+    pub fn reface(ctx: &Context, sound: &str) -> Option<RefaceCs> {
+        let mut reface = ctx
+            .input_manager
+            .connected_port()
+            .and_then(RefaceCs::connect)?;
+        reface.select(reface_cs::sound(sound));
+        Some(reface)
+    }
+
     /// Has to be called again after the synthesizer was unplugged
     pub fn connect(&mut self, ctx: &Context) {
         let old = self.reface.take();

@@ -1,4 +1,4 @@
-use midly::{MidiMessage, TrackEvent, TrackEventKind, num::u4};
+use midly::{MetaMessage, MidiMessage, TrackEvent, TrackEventKind, num::u4};
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use crate::tempo_track::TempoTrack;
@@ -40,6 +40,7 @@ pub struct MidiTrack {
 
     pub track_id: usize,
     pub track_color_id: usize,
+    pub name: Option<String>,
 
     pub programs: Arc<[ProgramEvent]>,
     pub has_drums: bool,
@@ -64,9 +65,17 @@ impl MidiTrack {
             },
         ) = build(track_id, track_color_id, tempo_track, track_events);
 
+        let name = track_events.iter().find_map(|event| match event.kind {
+            TrackEventKind::Meta(MetaMessage::TrackName(name)) => {
+                Some(String::from_utf8_lossy(name).into_owned())
+            }
+            _ => None,
+        });
+
         Self {
             track_id,
             track_color_id,
+            name,
             notes: notes.into(),
             events: events.into(),
             programs: programs.into(),

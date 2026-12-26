@@ -1,4 +1,7 @@
-use midi_file::midly::{MidiMessage, num::u4};
+use midi_file::midly::{
+    MidiMessage,
+    num::{u4, u7},
+};
 
 use crate::{
     output_manager::OutputConnection,
@@ -16,6 +19,87 @@ pub struct MidiPlayer {
     song: Song,
     play_along: PlayAlong,
     separate_channels: bool,
+    band: Band,
+    /// Notes that sound together with the one that the song waits for
+    held_back: Vec<(u4, MidiMessage)>,
+}
+
+/// Accompaniment that grows when the player does well
+struct Band {
+    /// 0..=1
+    volume: f32,
+    level: u8,
+    hits_in_row: u32,
+    /// Channel 9 is used, so it is fine to tap the rhythm on it
+    has_drums: bool,
+    beat: Duration,
+    waiting_for: Duration,
+}
+
+impl Band {
+    const MAX_LEVEL: u8 = 2;
+    const HITS_PER_LEVEL: u32 = 6;
+    /// Taps while waiting, do not annoy anyone who went to have some tea
+    const MAX_TAPS: u32 = 8;
+
+    fn new(song: &Song) -> Self {
+        let mut tracks = song.config.tracks.iter();
+        let has_player = tracks.any(|t| t.player == PlayerConfig::Human);
+        let has_drums = song
+            .config
+            .tracks
+            .iter()
+            .any(|t| t.band.is_some() && song.file.tracks[t.track_id].has_drums);
+        let beat = match song.file.measures[..] {
+            [first, second, ..] => (second - first) / 4,
+            _ => Duration::from_millis(500),
+        };
+        Self {
+            volume: 1.0,
+            level: if has_player { 0 } else { Self::MAX_LEVEL },
+            hits_in_row: 0,
+            has_drums,
+            beat: beat.max(Duration::from_millis(200)),
+            waiting_for: Duration::ZERO,
+        }
+    }
+
+    fn feedback(&mut self, feedback: &Feedback) {
+        match feedback {
+            Feedback::Hit(_) => {
+                self.hits_in_row += 1;
+                if self.hits_in_row.is_multiple_of(Self::HITS_PER_LEVEL) {
+                    self.level = (self.level + 1).min(Self::MAX_LEVEL);
+                }
+            }
+            Feedback::Miss(_) => {
+                self.hits_in_row = 0;
+                self.level = self.level.saturating_sub(1);
+            }
+        }
+    }
+
+    /// Returns `None` if this should not be heard now
+    fn filter(&self, tier: u8, message: MidiMessage) -> Option<MidiMessage> {
+        let MidiMessage::NoteOn { key, vel } = message else {
+            return Some(message);
+        };
+        let vel = (vel.as_int() as f32 * self.volume).round() as u8;
+        (tier <= self.level && vel > 0).then_some(MidiMessage::NoteOn {
+            key,
+            vel: vel.into(),
+        })
+    }
+
+    /// Velocity of a tap that keeps the rhythm while the song waits
+    fn wait(&mut self, delta: Duration) -> Option<u8> {
+        let taps = |time: Duration| (time.as_secs_f32() / self.beat.as_secs_f32()) as u32;
+        let before = taps(self.waiting_for);
+        self.waiting_for += delta;
+        let now = taps(self.waiting_for);
+        let vel = (46.0 * self.volume) as u8;
+        (self.has_drums && vel > 0 && now > before && now <= Self::MAX_TAPS).then_some(vel)
+    }
 }
 
 impl MidiPlayer {
@@ -45,6 +129,8 @@ impl MidiPlayer {
             playback: midi_file::PlaybackState::new(lead_in, song.file.tracks.clone()),
             output,
             play_along: PlayAlong::new(user_keyboard_range),
+            band: Band::new(&song),
+            held_back: Vec::new(),
             song,
             separate_channels,
         };
@@ -66,8 +152,11 @@ impl MidiPlayer {
     /// When paused: returns None
     pub fn update(&mut self, delta: Duration) -> Vec<&midi_file::MidiEvent> {
         self.play_along.update();
+        self.band.waiting_for = Duration::ZERO;
+        self.release_held_back();
 
         let events = self.playback.update(delta);
+        let mut messages = Vec::new();
 
         events.iter().for_each(|event| {
             let config = &self.song.config.tracks[event.track_id];
@@ -79,8 +168,11 @@ impl MidiPlayer {
             };
             match config.player {
                 PlayerConfig::Auto => {
-                    self.output // TODO: Send to multiple outputs
-                        .midi_event(u4::new(channel), event.message);
+                    let message = match config.band {
+                        Some(tier) => self.band.filter(tier, event.message),
+                        None => Some(event.message),
+                    };
+                    messages.extend(message.map(|message| (u4::new(channel), message)));
                 }
                 PlayerConfig::Human => {
                     self.play_along
@@ -97,7 +189,52 @@ impl MidiPlayer {
             }
         });
 
+        if self.play_along.are_required_keys_pressed() {
+            for (channel, message) in messages {
+                // TODO: Send to multiple outputs
+                self.output.midi_event(channel, message);
+            }
+        } else {
+            self.held_back = messages;
+        }
+
         events
+    }
+
+    /// Call instead of `update` when the song waits for the player
+    pub fn wait(&mut self, delta: Duration) {
+        if self.playback.is_paused() {
+            return;
+        }
+        if let Some(vel) = self.band.wait(delta) {
+            const DRUMS: u4 = u4::new(9);
+            const SHAKER: u7 = u7::new(70);
+            for vel in [vel, 0] {
+                let vel = u7::new(vel);
+                let message = match vel.as_int() {
+                    0 => MidiMessage::NoteOff { key: SHAKER, vel },
+                    _ => MidiMessage::NoteOn { key: SHAKER, vel },
+                };
+                self.output.midi_event(DRUMS, message);
+            }
+        }
+    }
+
+    fn release_held_back(&mut self) {
+        for (channel, message) in self.held_back.drain(..) {
+            self.output.midi_event(channel, message);
+        }
+    }
+
+    pub fn band_feedback(&mut self, feedback: &[Feedback]) {
+        for feedback in feedback {
+            self.band.feedback(feedback);
+        }
+    }
+
+    /// 0..=1
+    pub fn set_band_volume(&mut self, volume: f32) {
+        self.band.volume = volume;
     }
 
     fn clear(&mut self) {
@@ -143,6 +280,7 @@ impl MidiPlayer {
 
     pub fn set_time(&mut self, time: Duration) {
         self.playback.set_time(time);
+        self.held_back.clear();
         // Notes from the previous position would block the song forever
         self.play_along.clear();
 
@@ -193,7 +331,8 @@ impl MidiPlayer {
     }
 
     pub fn is_finished(&self) -> bool {
-        self.playback.is_finished()
+        // The last note has to be played as well
+        self.playback.is_finished() && self.play_along.are_required_keys_pressed()
     }
 
     pub fn time(&self) -> Duration {
@@ -218,8 +357,11 @@ impl MidiPlayer {
         &mut self.play_along
     }
 
-    pub fn user_midi_event(&mut self, channel: u8, message: &MidiMessage) {
-        self.output.midi_event(u4::new(channel), *message);
+    /// `echo` is for keyboards that make no sound on their own
+    pub fn user_midi_event(&mut self, channel: u8, message: &MidiMessage, echo: bool) {
+        if echo {
+            self.output.midi_event(u4::new(channel), *message);
+        }
         self.play_along.midi_event(MidiEventSource::User, message);
     }
 }
@@ -438,6 +580,62 @@ mod tests {
 
     fn play_along() -> PlayAlong {
         PlayAlong::new(piano_layout::KeyboardRange::new(48..=84))
+    }
+
+    fn band() -> Band {
+        Band {
+            volume: 0.5,
+            level: 0,
+            hits_in_row: 0,
+            has_drums: true,
+            beat: Duration::from_millis(500),
+            waiting_for: Duration::ZERO,
+        }
+    }
+
+    #[test]
+    fn band_grows_with_hits_and_shrinks_with_misses() {
+        let mut band = band();
+        let on = MidiMessage::NoteOn {
+            key: 60.into(),
+            vel: 80.into(),
+        };
+        let off = MidiMessage::NoteOff {
+            key: 60.into(),
+            vel: 0.into(),
+        };
+        assert_eq!(band.filter(1, on), None);
+        // Whatever sounds has to be possible to stop
+        assert_eq!(band.filter(1, off), Some(off));
+
+        for _ in 0..30 {
+            band.feedback(&Feedback::Hit(60));
+        }
+        assert_eq!(band.level, 2);
+        let quieter = MidiMessage::NoteOn {
+            key: 60.into(),
+            vel: 40.into(),
+        };
+        assert_eq!(band.filter(2, on), Some(quieter));
+
+        band.feedback(&Feedback::Miss(61));
+        assert_eq!(
+            (band.filter(2, on), band.filter(1, on)),
+            (None, Some(quieter))
+        );
+
+        band.volume = 0.0;
+        assert_eq!(band.filter(0, on), None);
+    }
+
+    #[test]
+    fn band_taps_for_a_while_when_waiting() {
+        let mut band = band();
+        let frame = Duration::from_millis(10);
+        let taps = (0..2000).filter(|_| band.wait(frame).is_some()).count();
+        assert_eq!(taps as u32, Band::MAX_TAPS);
+        band.waiting_for = Duration::ZERO;
+        assert!((0..49).all(|_| band.wait(frame).is_none()));
     }
 
     /// Pretend that the pressed keys were pressed a second ago

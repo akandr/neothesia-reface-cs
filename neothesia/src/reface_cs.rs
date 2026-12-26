@@ -209,6 +209,10 @@ fn param_change(index: usize, value: u8) -> [u8; 11] {
     ]
 }
 
+pub fn is_reface_cs(port: &midi_io::MidiInputPort) -> bool {
+    port.to_string().contains(PORT_NAME)
+}
+
 pub struct RefaceCs {
     output: midi_io::MidiOutputConnection,
     _input: midi_io::MidiInputConnection,
@@ -226,7 +230,7 @@ impl RefaceCs {
     /// `port` is the one that notes come from
     pub fn connect(port: &midi_io::MidiInputPort) -> Option<Self> {
         let name = port.to_string();
-        if !name.contains(PORT_NAME) {
+        if !is_reface_cs(port) {
             return None;
         }
 
@@ -266,6 +270,12 @@ impl RefaceCs {
         if self.waiting_for.is_none() {
             self.send_selected();
         }
+    }
+
+    /// Plays a note as if someone pressed the key
+    pub fn note(&mut self, key: u8, is_on: bool) {
+        let (status, velocity) = if is_on { (0x90, 90) } else { (0x80, 0) };
+        self.output.send(&[status, key, velocity]).ok();
     }
 
     /// Takes over from a connection that broke, when `self` could only see what we have set

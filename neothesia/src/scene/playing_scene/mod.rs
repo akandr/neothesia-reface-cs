@@ -17,7 +17,7 @@ use crate::{
     context::Context,
     render::WaterfallRenderer,
     scene::MouseToMidiEventState,
-    song::{PlayerConfig, Song},
+    song::{PlayerConfig, Song, duet_split},
     utils::window::WinitEvent,
 };
 
@@ -30,14 +30,14 @@ use midi_player::MidiPlayer;
 mod rewind_controller;
 use rewind_controller::RewindController;
 
-mod sounds;
+pub(crate) mod sounds;
 use sounds::SongSounds;
 
-mod toast_manager;
+pub(crate) mod toast_manager;
 use toast_manager::ToastManager;
 
 mod animation;
-mod party;
+pub(crate) mod party;
 use party::{KeyInfo, Party};
 
 mod top_bar;
@@ -51,6 +51,8 @@ pub struct PlayingScene {
 
     note_labels: Option<NoteLabels>,
 
+    /// What was chosen in the menu, before it got shared between two players
+    original_song: Song,
     player: MidiPlayer,
     rewind_controller: RewindController,
     quad_renderer_bg: QuadRenderer,
@@ -73,7 +75,16 @@ pub struct PlayingScene {
 }
 
 impl PlayingScene {
-    pub fn new(ctx: &mut Context, song: Song) -> Self {
+    pub fn new(ctx: &mut Context, original_song: Song) -> Self {
+        let (first_key, last_key) = ctx.config.piano_range().into_inner();
+        let duet = ctx
+            .mode
+            .duet
+            .then(|| original_song.duet(first_key, last_key))
+            .flatten();
+        let split = duet.as_ref().and_then(|_| duet_split(first_key, last_key));
+        let song = duet.unwrap_or_else(|| original_song.clone());
+
         let keyboard = Keyboard::new(ctx, song.config.clone());
 
         let keyboard_layout = keyboard.layout();
@@ -112,28 +123,39 @@ impl PlayingScene {
             ctx.text_renderer_factory.new_renderer(),
         ));
 
-        let has_player = song
+        let notes_to_play = song
             .config
             .tracks
             .iter()
-            .any(|t| t.player == PlayerConfig::Human);
-        let party = ctx
-            .config
-            .party_stage()
-            .then(|| Party::new(ctx, has_player));
+            .filter(|t| t.player == PlayerConfig::Human)
+            .map(|t| song.file.tracks[t.track_id].notes.len())
+            .sum::<usize>();
+        let party = ctx.config.party_stage().then(|| {
+            let mut party = Party::new(ctx, notes_to_play > 0);
+            if ctx.mode.boss && notes_to_play > 0 {
+                party = party.with_boss(notes_to_play);
+            }
+            if let Some(split) = split {
+                party = party.with_duet(split);
+            }
+            party
+        });
 
         let sounds = SongSounds::new(ctx, &song.file);
         let mut toast_manager = ToastManager::default();
-        if let Some(name) = sounds.name() {
+        if split.is_some() {
+            toast_manager.hint(locals::playing::duet_hint());
+        } else if let Some(name) = sounds.name() {
             toast_manager.hint(locals::playing::sound(&name));
         }
 
-        let player = MidiPlayer::new(
+        let mut player = MidiPlayer::new(
             ctx.output_manager.connection().clone(),
             song,
             keyboard_layout.range.clone(),
             ctx.config.separate_channels(),
         );
+        player.set_band_volume(band_volume(ctx));
         waterfall.update(player.time_without_lead_in());
 
         let quad_renderer_bg = ctx.quad_renderer_factory.new_renderer();
@@ -153,6 +175,7 @@ impl PlayingScene {
             nuon_renderer: NuonRenderer::new(ctx),
 
             waterfall,
+            original_song,
             player,
             rewind_controller: RewindController::new(),
             quad_renderer_bg,
@@ -240,8 +263,14 @@ impl PlayingScene {
         };
         let key = key.as_int();
         let is_outside = !self.keyboard.range().contains(key);
+        // The other player has the same notes an octave or two away
+        let is_duet = self
+            .party
+            .as_ref()
+            .is_some_and(|p| p.duet_split().is_some());
         let mut required = self.player.play_along().required_keys().peekable();
-        let is_shifted = required.peek().is_some()
+        let is_shifted = !is_duet
+            && required.peek().is_some()
             && required.all(|required| required != key && required % 12 == key % 12);
 
         if is_outside || is_shifted {
@@ -251,6 +280,9 @@ impl PlayingScene {
 
     fn update_party(&mut self, ctx: &Context, delta: Duration) {
         let mut feedback = self.player.play_along_mut().take_feedback();
+        if !self.player.is_paused() {
+            self.player.band_feedback(&feedback);
+        }
         let Some(party) = &mut self.party else {
             return;
         };
@@ -304,6 +336,26 @@ impl PlayingScene {
         );
     }
 
+    /// Shows which keys belong to whom
+    fn duet_divider(&mut self) {
+        let Some(split) = self.party.as_ref().and_then(|p| p.duet_split()) else {
+            return;
+        };
+        let layout = self.keyboard.layout();
+        let Some(key) = layout
+            .keys
+            .get(split.saturating_sub(layout.range.start()) as usize)
+        else {
+            return;
+        };
+        let pos = self.keyboard.pos();
+        nuon::quad()
+            .pos(key.x() - 2.0, 0.0)
+            .size(4.0, pos.y + layout.height)
+            .color([255, 255, 255, 110])
+            .build(&mut self.nuon);
+    }
+
     fn update_chord_identifier(&mut self, enabled: bool) {
         if !enabled {
             return;
@@ -334,6 +386,9 @@ impl PlayingScene {
             let delta = delta.mul_f32(ctx.config.speed_multiplier());
             let midi_events = self.player.update(delta);
             self.keyboard.file_midi_events(&ctx.config, &midi_events);
+        } else {
+            self.player
+                .wait(delta.mul_f32(ctx.config.speed_multiplier()));
         }
 
         self.player.time_without_lead_in() + ctx.config.animation_offset()
@@ -352,6 +407,11 @@ impl PlayingScene {
         self.waterfall
             .resize(&ctx.config, self.keyboard.layout().clone());
     }
+}
+
+/// 0..=1
+fn band_volume(ctx: &Context) -> f32 {
+    [0.0, 0.4, 0.7, 1.0][ctx.config.band_volume() as usize]
 }
 
 impl Scene for PlayingScene {
@@ -389,6 +449,7 @@ impl Scene for PlayingScene {
 
         self.update_glow(delta);
 
+        self.duet_divider();
         TopBar::update(self, ctx);
         self.update_party(ctx, delta);
         self.toast_manager
@@ -430,7 +491,7 @@ impl Scene for PlayingScene {
             && self.party.as_mut().is_none_or(Party::finish)
         {
             ctx.proxy
-                .send_event(NeothesiaEvent::MainMenu(Some(self.player.song().clone())))
+                .send_event(NeothesiaEvent::MainMenu(Some(self.original_song.clone())))
                 .ok();
         }
     }
@@ -467,7 +528,7 @@ impl Scene for PlayingScene {
 
         if event.back_mouse_pressed() || event.key_released(Key::Named(NamedKey::Escape)) {
             ctx.proxy
-                .send_event(NeothesiaEvent::MainMenu(Some(self.player.song().clone())))
+                .send_event(NeothesiaEvent::MainMenu(Some(self.original_song.clone())))
                 .ok();
         }
 
@@ -491,10 +552,11 @@ impl Scene for PlayingScene {
         super::handle_nuon_window_event(&mut self.nuon, event, ctx);
     }
 
-    fn midi_event(&mut self, _ctx: &mut Context, channel: u8, message: &MidiMessage) {
+    fn midi_event(&mut self, ctx: &mut Context, channel: u8, message: &MidiMessage) {
         self.since_last_note = Duration::ZERO;
         self.check_octave(message);
-        self.player.user_midi_event(channel, message);
+        let echo = !ctx.input_manager.plays_by_itself();
+        self.player.user_midi_event(channel, message, echo);
         self.keyboard.user_midi_event(message);
     }
 }

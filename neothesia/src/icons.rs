@@ -130,6 +130,15 @@ pub mod sheet {
     }
 }
 
+pub fn volume_icon(level: u8) -> &'static str {
+    match level {
+        0 => "\u{f60d}",
+        1 => "\u{f60f}",
+        2 => "\u{f60b}",
+        _ => "\u{f611}",
+    }
+}
+
 pub fn caret_left_icon() -> &'static str {
     "\u{f22d}"
 }

@@ -5,6 +5,7 @@ pub struct NeoBtn {
     label: String,
     icon: String,
     tooltip: String,
+    is_on: bool,
 }
 
 impl NeoBtn {
@@ -16,6 +17,7 @@ impl NeoBtn {
             label: Default::default(),
             icon: Default::default(),
             tooltip: Default::default(),
+            is_on: false,
         }
     }
 
@@ -50,6 +52,12 @@ impl NeoBtn {
         self
     }
 
+    /// For buttons that switch something on and off
+    pub fn on(mut self, is_on: bool) -> Self {
+        self.is_on = is_on;
+        self
+    }
+
     pub fn build(&self, ui: &mut nuon::Ui) -> bool {
         let w = self.size.width;
         let h = self.size.height;
@@ -74,6 +82,15 @@ impl NeoBtn {
                 nuon::Color::new_u8(17, 17, 17, 0.6),
                 nuon::Color::new_u8(160, 81, 255, 1.0),
             )
+        };
+
+        let (bg, accent) = if self.is_on {
+            (
+                nuon::Color::new_u8(96, 48, 170, 0.85),
+                nuon::Color::new_u8(255, 205, 50, 1.0),
+            )
+        } else {
+            (bg, accent)
         };
 
         nuon::quad()

@@ -99,6 +99,27 @@ pub mod menu {
             _ => "Tracks".into(),
         }
     }
+
+    pub fn echo_game() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Powtórz melodię".into(),
+            _ => "Repeat the Tune".into(),
+        }
+    }
+
+    pub fn duet() -> String {
+        match LOCAL.as_str() {
+            "pl" => "We dwoje".into(),
+            _ => "Two Players".into(),
+        }
+    }
+
+    pub fn boss() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Boss".into(),
+            _ => "Boss Fight".into(),
+        }
+    }
 }
 
 pub mod freeplay {
@@ -575,6 +596,26 @@ pub mod playing {
         }
     }
 
+    pub fn band(volume: u8) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!(
+                "Zespół: {}",
+                ["cisza", "cicho", "średnio", "głośno"][volume as usize % 4]
+            ),
+            _ => format!(
+                "Band: {}",
+                ["off", "quiet", "medium", "loud"][volume as usize % 4]
+            ),
+        }
+    }
+
+    pub fn duet_hint() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Niebieski gra po lewej, pomarańczowy po prawej".into(),
+            _ => "Blue plays on the left, orange on the right".into(),
+        }
+    }
+
     pub fn speed(speed: f32) -> String {
         match LOCAL.as_str() {
             "pl" => format!("Prędkość: {speed}"),
@@ -649,6 +690,73 @@ pub mod party {
         match LOCAL.as_str() {
             "pl" => format!("{points} pkt   Trafione: {hits}   Combo: {best_combo}"),
             _ => format!("{points} pts   Hits: {hits}   Combo: {best_combo}"),
+        }
+    }
+
+    pub fn player(player: usize, points: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Gracz {player}: {points} pkt"),
+            _ => format!("Player {player}: {points} pts"),
+        }
+    }
+
+    pub fn boss_defeated() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Boss pokonany!".into(),
+            _ => "Boss defeated!".into(),
+        }
+    }
+
+    pub fn boss_escaped() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Boss uciekł! Rewanż?".into(),
+            _ => "The boss got away! Rematch?".into(),
+        }
+    }
+}
+
+pub mod echo {
+    use super::LOCAL;
+
+    pub fn listen() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Posłuchaj...".into(),
+            _ => "Listen...".into(),
+        }
+    }
+
+    pub fn listen_again() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Jeszcze raz, posłuchaj...".into(),
+            _ => "Once more, listen...".into(),
+        }
+    }
+
+    pub fn your_turn() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Teraz Ty!".into(),
+            _ => "Your turn!".into(),
+        }
+    }
+
+    pub fn round(round: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Runda {round}"),
+            _ => format!("Round {round}"),
+        }
+    }
+
+    pub fn record(notes: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Rekord: {notes}"),
+            _ => format!("Best: {notes}"),
+        }
+    }
+
+    pub fn new_record(notes: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Nowy rekord: {notes}!"),
+            _ => format!("New best: {notes}!"),
         }
     }
 }

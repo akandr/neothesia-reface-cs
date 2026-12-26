@@ -76,6 +76,10 @@ impl Default for PlaybackConfig {
 #[derive(Serialize, Deserialize, Clone)]
 pub struct HistoryV1 {
     pub last_opened_song: Option<PathBuf>,
+
+    /// The most notes repeated correctly in the echo game
+    #[serde(default)]
+    pub echo_record: u32,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -87,6 +91,7 @@ impl Default for History {
     fn default() -> Self {
         Self::V1(HistoryV1 {
             last_opened_song: None,
+            echo_record: 0,
         })
     }
 }
@@ -96,6 +101,10 @@ pub struct SynthConfigV1 {
     pub soundfont_path: Option<PathBuf>,
     #[serde(default = "default_audio_gain")]
     pub audio_gain: f32,
+
+    /// 0..=3, how loud the backing band is
+    #[serde(default = "default_band_volume")]
+    pub band_volume: u8,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -108,6 +117,7 @@ impl Default for SynthConfig {
         Self::V1(SynthConfigV1 {
             soundfont_path: None,
             audio_gain: default_audio_gain(),
+            band_volume: default_band_volume(),
         })
     }
 }
@@ -285,6 +295,10 @@ fn default_note_labels() -> bool {
 
 fn default_audio_gain() -> f32 {
     0.2
+}
+
+fn default_band_volume() -> u8 {
+    2
 }
 
 fn default_vertical_guidelines() -> bool {

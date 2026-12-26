@@ -290,9 +290,11 @@ impl Scene for FreeplayScene {
             }
             _ => {}
         }
-        ctx.output_manager
-            .connection()
-            .midi_event(channel.into(), *message);
+        if !ctx.input_manager.plays_by_itself() {
+            ctx.output_manager
+                .connection()
+                .midi_event(channel.into(), *message);
+        }
 
         if let MidiMessage::NoteOn { .. } = message {
             let start = self.keyboard.layout().range.start();
