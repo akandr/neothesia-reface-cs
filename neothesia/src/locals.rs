@@ -379,6 +379,20 @@ pub mod settings {
         }
     }
 
+    pub fn party_stage() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Impreza".into(),
+            _ => "Party Stage".into(),
+        }
+    }
+
+    pub fn party_stage_subtitle() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Zipek i ekipa kibicują podczas gry".into(),
+            _ => "Zipek and the crew cheer while you play".into(),
+        }
+    }
+
     pub fn chord_name() -> String {
         match LOCAL.as_str() {
             "pl" => "Nazwa akordu".into(),
@@ -545,6 +559,56 @@ pub mod playing {
             "de" => format!("Offset: {offset}"),
             "zh" => format!("偏移：{offset}"),
             _ => format!("Offset: {offset}"),
+        }
+    }
+}
+
+pub mod party {
+    use super::LOCAL;
+
+    pub fn points(points: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("{points} pkt"),
+            _ => format!("{points} pts"),
+        }
+    }
+
+    pub fn combo(combo: u32, multiplier: u32) -> String {
+        match multiplier {
+            1 => format!("Combo {combo}"),
+            _ => format!("Combo {combo}  x{multiplier}"),
+        }
+    }
+
+    pub fn cheer(level: u32) -> String {
+        match (LOCAL.as_str(), level) {
+            ("pl", 0) => "Super!".into(),
+            ("pl", 1) => "Turbo!".into(),
+            ("pl", _) => "Mistrzostwo!".into(),
+            (_, 0) => "Great!".into(),
+            (_, 1) => "Turbo!".into(),
+            (_, _) => "Unstoppable!".into(),
+        }
+    }
+
+    pub fn villain() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Profesor Fałsz!".into(),
+            _ => "Professor Fałsz!".into(),
+        }
+    }
+
+    pub fn finished() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Brawo!".into(),
+            _ => "Well done!".into(),
+        }
+    }
+
+    pub fn summary(points: u32, hits: u32, best_combo: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("{points} pkt   Trafione: {hits}   Combo: {best_combo}"),
+            _ => format!("{points} pts   Hits: {hits}   Combo: {best_combo}"),
         }
     }
 }

@@ -533,6 +533,19 @@ impl super::MenuScene {
 
                         spacer(ui);
 
+                        if render_toggler()
+                            .icon(icons::star_icon())
+                            .icon_font_family("bootstrap-icons")
+                            .title(locals::settings::party_stage())
+                            .subtitle(locals::settings::party_stage_subtitle())
+                            .value(ctx.config.party_stage())
+                            .build(ui, rows)
+                        {
+                            ctx.config.set_party_stage(!ctx.config.party_stage());
+                        }
+
+                        spacer(ui);
+
                         if let Some(naming) = note_naming_row(
                             ui,
                             rows,

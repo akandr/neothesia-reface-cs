@@ -212,6 +212,9 @@ pub struct AppearanceConfigV1 {
     #[serde(default)]
     pub chord_identifier: bool,
 
+    #[serde(default = "default_party_stage")]
+    pub party_stage: bool,
+
     #[serde(default)]
     pub note_naming: NoteNaming,
 }
@@ -230,6 +233,7 @@ impl Default for AppearanceConfig {
             horizontal_guidelines: default_horizontal_guidelines(),
             glow: default_glow(),
             chord_identifier: false,
+            party_stage: default_party_stage(),
             note_naming: NoteNaming::default(),
         })
     }
@@ -287,6 +291,10 @@ fn default_horizontal_guidelines() -> bool {
 }
 
 fn default_glow() -> bool {
+    true
+}
+
+fn default_party_stage() -> bool {
     true
 }
 

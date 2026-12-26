@@ -212,6 +212,10 @@ impl MidiPlayer {
         &self.play_along
     }
 
+    pub fn play_along_mut(&mut self) -> &mut PlayAlong {
+        &mut self.play_along
+    }
+
     pub fn user_midi_event(&mut self, channel: u8, message: &MidiMessage) {
         self.output.midi_event(u4::new(channel), *message);
         self.play_along.midi_event(MidiEventSource::User, message);
@@ -231,6 +235,13 @@ fn should_forward_human_event(message: &MidiMessage) -> bool {
 }
 
 type NoteId = u8;
+
+/// What the player just did, in Human tracks
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Feedback {
+    Hit(NoteId),
+    Miss(NoteId),
+}
 
 #[derive(Debug, Default)]
 struct PlayerStats {
@@ -288,6 +299,8 @@ pub struct PlayAlong {
     in_proggres_file_notes: HashSet<NoteId>,
 
     stats: PlayerStats,
+    feedback: Vec<Feedback>,
+    last_file_note: Option<NoteId>,
 }
 
 impl PlayAlong {
@@ -298,6 +311,8 @@ impl PlayAlong {
             user_pressed_recently: Default::default(),
             in_proggres_file_notes: Default::default(),
             stats: PlayerStats::default(),
+            feedback: Vec::new(),
+            last_file_note: None,
         }
     }
 
@@ -306,14 +321,22 @@ impl PlayAlong {
         let now = Instant::now();
         let threshold = Duration::from_millis(500);
 
-        // Track the count of items before retain
-        let count_before = self.user_pressed_recently.len();
+        // Notes pressed too long ago did not match anything in the song
+        let expired = self
+            .user_pressed_recently
+            .extract_if(|_, item| now.duration_since(item.timestamp) > threshold);
 
-        // Retain only the items that are within the threshold
-        self.user_pressed_recently
-            .retain(|_, item| now.duration_since(item.timestamp) <= threshold);
+        for (note_id, _) in expired {
+            self.stats.wrong_notes += 1;
+            // Tapping the right key too early, or once too many, is not worth a scolding
+            if self.last_file_note != Some(note_id) {
+                self.feedback.push(Feedback::Miss(note_id));
+            }
+        }
+    }
 
-        self.stats.wrong_notes += count_before - self.user_pressed_recently.len();
+    pub fn take_feedback(&mut self) -> Vec<Feedback> {
+        std::mem::take(&mut self.feedback)
     }
 
     fn user_press_key(&mut self, note_id: u8, active: bool) {
@@ -325,6 +348,11 @@ impl PlayAlong {
                 self.stats
                     .played_late
                     .push(timestamp.duration_since(required_press.timestamp));
+                self.feedback.push(Feedback::Hit(note_id));
+            } else if !self.required_notes.is_empty() {
+                // The song is waiting for a different key
+                self.stats.wrong_notes += 1;
+                self.feedback.push(Feedback::Miss(note_id));
             } else {
                 // This note was not played by file yet, place it in recents
                 let got_replaced = self
@@ -333,7 +361,7 @@ impl PlayAlong {
                     .is_some();
 
                 if got_replaced {
-                    self.stats.wrong_notes += 1
+                    self.stats.wrong_notes += 1;
                 }
             }
         }
@@ -342,11 +370,14 @@ impl PlayAlong {
     fn file_press_key(&mut self, note_id: u8, active: bool) {
         let timestamp = Instant::now();
         if active {
+            self.last_file_note = Some(note_id);
+
             // Check if note got pressed earlier 500ms (user_pressed_recently)
             if let Some(press) = self.user_pressed_recently.remove(&note_id) {
                 self.stats
                     .played_early
                     .push(timestamp.duration_since(press.timestamp));
+                self.feedback.push(Feedback::Hit(note_id));
             } else {
                 // Player never pressed that note, let it reach required_notes
 
@@ -389,7 +420,64 @@ impl PlayAlong {
         self.in_proggres_file_notes.clear();
     }
 
+    pub fn required_keys(&self) -> impl Iterator<Item = u8> {
+        self.required_notes.keys().copied()
+    }
+
     pub fn are_required_keys_pressed(&self) -> bool {
         self.required_notes.is_empty()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn play_along() -> PlayAlong {
+        PlayAlong::new(piano_layout::KeyboardRange::new(48..=84))
+    }
+
+    /// Pretend that the pressed keys were pressed a second ago
+    fn expire(play: &mut PlayAlong) {
+        for press in play.user_pressed_recently.values_mut() {
+            press.timestamp -= Duration::from_secs(1);
+        }
+        play.update();
+    }
+
+    #[test]
+    fn hits_early_and_late() {
+        let mut play = play_along();
+        play.press_key(MidiEventSource::User, 60, true);
+        play.press_key(MidiEventSource::File, 60, true);
+        play.press_key(MidiEventSource::File, 60, false);
+        play.press_key(MidiEventSource::File, 62, true);
+        play.press_key(MidiEventSource::User, 62, true);
+        assert_eq!(play.take_feedback(), [Feedback::Hit(60), Feedback::Hit(62)]);
+    }
+
+    #[test]
+    fn wrong_key_is_a_miss_right_away_when_song_waits() {
+        let mut play = play_along();
+        play.press_key(MidiEventSource::File, 60, true);
+        play.press_key(MidiEventSource::User, 61, true);
+        assert_eq!(play.take_feedback(), [Feedback::Miss(61)]);
+        assert!(!play.are_required_keys_pressed());
+    }
+
+    #[test]
+    fn only_wrong_keys_are_misses_after_they_expire() {
+        let mut play = play_along();
+        play.press_key(MidiEventSource::File, 60, true);
+        play.press_key(MidiEventSource::User, 60, true);
+        play.take_feedback();
+
+        play.press_key(MidiEventSource::User, 60, true);
+        expire(&mut play);
+        assert_eq!(play.take_feedback(), []);
+
+        play.press_key(MidiEventSource::User, 67, true);
+        expire(&mut play);
+        assert_eq!(play.take_feedback(), [Feedback::Miss(67)]);
     }
 }

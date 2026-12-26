@@ -171,6 +171,14 @@ impl Config {
         self.appearance.glow = glow;
     }
 
+    pub fn party_stage(&self) -> bool {
+        self.appearance.party_stage
+    }
+
+    pub fn set_party_stage(&mut self, party_stage: bool) {
+        self.appearance.party_stage = party_stage;
+    }
+
     pub fn chord_identifier(&self) -> bool {
         self.appearance.chord_identifier
     }

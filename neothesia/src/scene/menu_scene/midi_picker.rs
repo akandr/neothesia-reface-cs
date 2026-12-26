@@ -39,7 +39,7 @@ fn on_midi_file_loaded(
 ) {
     if let Some((midi, path)) = res {
         ctx.config.set_last_opened_song(Some(path));
-        data.song = Some(Song::new(midi));
+        data.song = Some(Song::new_play_along(midi));
     }
     data.is_loading = false;
 }

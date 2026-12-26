@@ -1,6 +1,6 @@
 use midi_file::midly::MidiMessage;
 use neothesia_core::render::{
-    GlowRenderer, GuidelineRenderer, NoteLabels, QuadRenderer, TextRenderer,
+    GlowRenderer, GuidelineRenderer, HeldKey, NoteLabels, QuadRenderer, TextRenderer,
 };
 use std::time::Duration;
 use winit::{
@@ -12,8 +12,12 @@ use self::top_bar::TopBar;
 
 use super::{NuonRenderer, Scene};
 use crate::{
-    NeothesiaEvent, context::Context, render::WaterfallRenderer, scene::MouseToMidiEventState,
-    song::Song, utils::window::WinitEvent,
+    NeothesiaEvent,
+    context::Context,
+    render::WaterfallRenderer,
+    scene::MouseToMidiEventState,
+    song::{PlayerConfig, Song},
+    utils::window::WinitEvent,
 };
 
 mod keyboard;
@@ -29,6 +33,9 @@ mod toast_manager;
 use toast_manager::ToastManager;
 
 mod animation;
+mod party;
+use party::{KeyInfo, Party};
+
 mod top_bar;
 
 pub struct PlayingScene {
@@ -45,6 +52,7 @@ pub struct PlayingScene {
     quad_renderer_bg: QuadRenderer,
     quad_renderer_fg: QuadRenderer,
     glow: Option<GlowRenderer>,
+    party: Option<Party>,
     toast_manager: ToastManager,
 
     nuon: nuon::Ui,
@@ -95,6 +103,16 @@ impl PlayingScene {
             ctx.text_renderer_factory.new_renderer(),
         ));
 
+        let has_player = song
+            .config
+            .tracks
+            .iter()
+            .any(|t| t.player == PlayerConfig::Human);
+        let party = ctx
+            .config
+            .party_stage()
+            .then(|| Party::new(ctx, has_player));
+
         let player = MidiPlayer::new(
             ctx.output_manager.connection().clone(),
             song,
@@ -125,6 +143,7 @@ impl PlayingScene {
             quad_renderer_bg,
             quad_renderer_fg,
             glow,
+            party,
             toast_manager: ToastManager::default(),
 
             nuon: nuon::Ui::new(),
@@ -159,6 +178,53 @@ impl PlayingScene {
                 delta,
             );
         }
+    }
+
+    fn update_party(&mut self, ctx: &Context, delta: Duration) {
+        let feedback = self.player.play_along_mut().take_feedback();
+        let Some(party) = &mut self.party else {
+            return;
+        };
+
+        let layout = self.keyboard.layout();
+        let key_info = |note: u8| {
+            let id = note.checked_sub(layout.range.start())? as usize;
+            let key = layout.keys.get(id)?;
+            let color = self.keyboard.key_states()[id].pressed_by_file();
+            Some(KeyInfo {
+                x: key.x() + key.width() / 2.0,
+                color: color.map_or([0.82, 0.35, 0.87], |c| [c.r, c.g, c.b]),
+            })
+        };
+        party.feedback(feedback, key_info);
+
+        // Keys the song waits for, and keys held together with the song
+        let awaited = self.player.play_along().required_keys();
+        let mut held: Vec<_> = awaited
+            .filter_map(key_info)
+            .map(|key| HeldKey {
+                x: key.x,
+                is_awaited: true,
+            })
+            .collect();
+        for (key, state) in layout.keys.iter().zip(self.keyboard.key_states()) {
+            if state.pressed_by_user().is_some() && state.pressed_by_file().is_some() {
+                held.push(HeldKey {
+                    x: key.x() + key.width() / 2.0,
+                    is_awaited: false,
+                });
+            }
+        }
+
+        party.update(
+            ctx,
+            delta,
+            self.keyboard.pos().y,
+            layout.width / layout.range.white_count() as f32,
+            &held,
+            self.player.is_paused(),
+            &mut self.nuon,
+        );
     }
 
     fn update_chord_identifier(&mut self, enabled: bool) {
@@ -245,6 +311,7 @@ impl Scene for PlayingScene {
         self.update_glow(delta);
 
         TopBar::update(self, ctx);
+        self.update_party(ctx, delta);
 
         if ctx.config.chord_identifier() {
             nuon::label()
@@ -277,7 +344,10 @@ impl Scene for PlayingScene {
             ctx.window_state.scale_factor as f32,
         );
 
-        if self.player.is_finished() && !self.player.is_paused() {
+        if self.player.is_finished()
+            && !self.player.is_paused()
+            && self.party.as_mut().is_none_or(Party::finish)
+        {
             ctx.proxy
                 .send_event(NeothesiaEvent::MainMenu(Some(self.player.song().clone())))
                 .ok();
@@ -286,6 +356,9 @@ impl Scene for PlayingScene {
 
     #[profiling::function]
     fn render<'pass>(&'pass mut self, rpass: &mut wgpu_jumpstart::RenderPass<'pass>) {
+        if let Some(party) = &self.party {
+            party.render_background(rpass);
+        }
         self.quad_renderer_bg.render(rpass);
         self.waterfall.render(rpass);
         if let Some(note_labels) = self.note_labels.as_mut() {
@@ -294,6 +367,9 @@ impl Scene for PlayingScene {
         self.quad_renderer_fg.render(rpass);
         if let Some(glow) = &self.glow {
             glow.render(rpass);
+        }
+        if let Some(party) = &self.party {
+            party.render_foreground(rpass);
         }
         self.text_renderer.render(rpass);
 

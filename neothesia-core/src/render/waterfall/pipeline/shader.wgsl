@@ -117,5 +117,9 @@ fn fs_main(in: VertexOutput) -> @location(0) vec4<f32> {
         dist,
     );
 
-    return vec4<f32>(in.color, alpha);
+    // Candy-like gloss: a bright strip on the left, darker right side
+    let gloss = smoothstep(0.30, 0.16, abs(in.src_position.x - 0.24)) * 0.22;
+    let shade = 1.0 - 0.28 * smoothstep(0.55, 1.0, in.src_position.x);
+
+    return vec4<f32>(mix(in.color * shade, vec3<f32>(1.0), gloss), alpha);
 }

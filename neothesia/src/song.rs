@@ -52,6 +52,27 @@ impl Song {
         Self { file, config }
     }
 
+    /// Same as `new`, but the melody is already assigned to the player
+    pub fn new_play_along(file: midi_file::MidiFile) -> Self {
+        let mut song = Self::new(file);
+
+        let average_pitch =
+            |t: &&MidiTrack| t.notes.iter().map(|n| n.note as usize).sum::<usize>() / t.notes.len();
+        let melody = song
+            .file
+            .tracks
+            .iter()
+            .filter(|t| !t.notes.is_empty() && !t.has_drums)
+            .max_by_key(average_pitch)
+            .map(|t| t.track_id);
+
+        if let Some(id) = melody {
+            song.config.tracks[id].player = PlayerConfig::Human;
+        }
+
+        song
+    }
+
     pub fn from_env(ctx: &Context) -> Option<Self> {
         let args: Vec<String> = std::env::args().collect();
         let midi_file = if args.len() > 1 {
@@ -62,6 +83,6 @@ impl Song {
             None
         };
 
-        Some(Self::new(midi_file?))
+        Some(Self::new_play_along(midi_file?))
     }
 }

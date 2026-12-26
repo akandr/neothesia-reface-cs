@@ -129,3 +129,7 @@ pub mod sheet {
         "\u{E248}"
     }
 }
+
+pub fn star_icon() -> &'static str {
+    "\u{f586}"
+}
