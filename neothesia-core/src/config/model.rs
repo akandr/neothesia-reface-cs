@@ -1,4 +1,4 @@
-use std::path::PathBuf;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use serde::{Deserialize, Serialize};
 
@@ -142,6 +142,10 @@ pub struct DevicesConfigV1 {
 
     #[serde(default = "default_input_velocity_range")]
     pub input_velocity_range: (u8, u8),
+
+    /// Sounds picked for songs, by the name of the file
+    #[serde(default)]
+    pub song_sounds: BTreeMap<String, String>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -156,6 +160,7 @@ impl Default for DevicesConfig {
             input: None,
             separate_channels: default_separate_channels(),
             input_velocity_range: default_input_velocity_range(),
+            song_sounds: BTreeMap::new(),
         })
     }
 }

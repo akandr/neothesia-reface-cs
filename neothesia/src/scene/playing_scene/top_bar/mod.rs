@@ -3,7 +3,7 @@ use std::time::{Duration, Instant};
 use crate::{NeothesiaEvent, context::Context, icons};
 
 use super::{
-    PlayingScene,
+    PlayingScene, SongSounds,
     animation::{Animated, Easing},
 };
 
@@ -140,6 +140,7 @@ impl TopBar {
             .build(ui);
 
         Self::panel_left(this, ctx, ui);
+        SongSounds::ui(this, ctx, ui);
         Self::panel_center(this, ctx, ui);
         Self::panel_right(this, ctx, ui);
 

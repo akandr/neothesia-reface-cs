@@ -532,8 +532,27 @@ pub mod settings {
     }
 }
 
+pub fn is_polish() -> bool {
+    LOCAL.as_str() == "pl"
+}
+
 pub mod playing {
     use super::LOCAL;
+
+    pub fn sound(name: &str) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Brzmienie: {name}"),
+            _ => format!("Sound: {name}"),
+        }
+    }
+
+    /// Whatever is set on the panel of the synthesizer
+    pub fn own_sound() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Z suwaków".into(),
+            _ => "From sliders".into(),
+        }
+    }
 
     pub fn input_lost() -> String {
         match LOCAL.as_str() {

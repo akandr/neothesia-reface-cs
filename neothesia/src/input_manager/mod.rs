@@ -49,6 +49,10 @@ impl InputManager {
             .then_some(InputChange::Restored)
     }
 
+    pub fn connected_port(&self) -> Option<&midi_io::MidiInputPort> {
+        self.current_connection.as_ref().map(|(port, _)| port)
+    }
+
     pub fn inputs(&self) -> Vec<midi_io::MidiInputPort> {
         self.input.inputs()
     }

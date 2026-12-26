@@ -1,5 +1,5 @@
 use crate::{MidiTrack, program_track::ProgramTrack, tempo_track::TempoTrack};
-use midly::{Format, Smf, Timing};
+use midly::{Format, MetaMessage, Smf, Timing, TrackEventKind};
 use std::{fs, path::Path, sync::Arc};
 
 #[derive(Debug, Clone)]
@@ -10,6 +10,8 @@ pub struct MidiFile {
     pub program_track: ProgramTrack,
     pub tempo_track: TempoTrack,
     pub measures: Arc<[std::time::Duration]>,
+    /// The first instrument name found in the file
+    pub instrument_name: Option<String>,
 }
 
 impl MidiFile {
@@ -93,6 +95,14 @@ impl MidiFile {
 
         let program_track = ProgramTrack::new(&tracks);
 
+        let instrument_name = smf.tracks.iter().flatten().find_map(|event| {
+            if let TrackEventKind::Meta(MetaMessage::InstrumentName(name)) = event.kind {
+                Some(String::from_utf8_lossy(name).into_owned())
+            } else {
+                None
+            }
+        });
+
         Ok(Self {
             name,
             format: smf.header.format,
@@ -100,6 +110,7 @@ impl MidiFile {
             program_track,
             tempo_track,
             measures: measures.into(),
+            instrument_name,
         })
     }
 }

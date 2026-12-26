@@ -130,6 +130,14 @@ pub mod sheet {
     }
 }
 
+pub fn caret_left_icon() -> &'static str {
+    "\u{f22d}"
+}
+
+pub fn caret_right_icon() -> &'static str {
+    "\u{f231}"
+}
+
 pub fn star_icon() -> &'static str {
     "\u{f586}"
 }

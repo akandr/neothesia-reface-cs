@@ -5,6 +5,7 @@ mod icons;
 mod input_manager;
 mod locals;
 mod output_manager;
+mod reface_cs;
 mod scene;
 mod song;
 mod utils;

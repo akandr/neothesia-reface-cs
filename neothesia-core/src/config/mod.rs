@@ -147,6 +147,18 @@ impl Config {
         map_velocity(vel, min, max)
     }
 
+    pub fn song_sound(&self, song: &str) -> Option<&str> {
+        self.devices.song_sounds.get(song).map(|s| s.as_str())
+    }
+
+    pub fn set_song_sound(&mut self, song: &str, sound: Option<&str>) {
+        let sounds = &mut self.devices.song_sounds;
+        match sound {
+            Some(sound) => sounds.insert(song.to_string(), sound.to_string()),
+            None => sounds.remove(song),
+        };
+    }
+
     pub fn vertical_guidelines(&self) -> bool {
         self.appearance.vertical_guidelines
     }

@@ -30,6 +30,9 @@ use midi_player::MidiPlayer;
 mod rewind_controller;
 use rewind_controller::RewindController;
 
+mod sounds;
+use sounds::SongSounds;
+
 mod toast_manager;
 use toast_manager::ToastManager;
 
@@ -62,6 +65,7 @@ pub struct PlayingScene {
     deduced_chord_name: String,
 
     top_bar: TopBar,
+    sounds: SongSounds,
 
     since_input_check: Duration,
     since_last_note: Duration,
@@ -118,6 +122,12 @@ impl PlayingScene {
             .party_stage()
             .then(|| Party::new(ctx, has_player));
 
+        let sounds = SongSounds::new(ctx, &song.file);
+        let mut toast_manager = ToastManager::default();
+        if let Some(name) = sounds.name() {
+            toast_manager.hint(locals::playing::sound(&name));
+        }
+
         let player = MidiPlayer::new(
             ctx.output_manager.connection().clone(),
             song,
@@ -149,13 +159,14 @@ impl PlayingScene {
             quad_renderer_fg,
             glow,
             party,
-            toast_manager: ToastManager::default(),
+            toast_manager,
 
             nuon: nuon::Ui::new(),
             mouse_to_midi_state: MouseToMidiEventState::default(),
             deduced_chord_name: String::new(),
 
             top_bar: TopBar::new(),
+            sounds,
 
             since_input_check: Duration::ZERO,
             since_last_note: Duration::ZERO,
@@ -215,6 +226,7 @@ impl PlayingScene {
                 self.toast_manager.hint(locals::playing::input_lost());
             }
             Some(InputChange::Restored) => {
+                self.sounds.connect(ctx);
                 self.toast_manager.hint(locals::playing::input_restored());
             }
             None => {}
@@ -350,6 +362,7 @@ impl Scene for PlayingScene {
 
         self.update_keep_awake(delta);
         self.update_input_connection(ctx, delta);
+        self.sounds.update(delta);
         self.rewind_controller.update(&mut self.player, ctx, delta);
 
         let time = self.update_midi_player(ctx, delta);
