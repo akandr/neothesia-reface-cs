@@ -69,11 +69,20 @@ pub enum KeyboardSize {
     Keys88,
     Keys76,
     Keys61,
+    Keys49,
+    Keys37,
     Custom,
 }
 
 impl KeyboardSize {
-    const ALL: [Self; 4] = [Self::Keys88, Self::Keys76, Self::Keys61, Self::Custom];
+    const ALL: [Self; 6] = [
+        Self::Keys88,
+        Self::Keys76,
+        Self::Keys61,
+        Self::Keys49,
+        Self::Keys37,
+        Self::Custom,
+    ];
 
     fn range(self) -> Option<RangeInclusive<u8>> {
         match self {
@@ -83,6 +92,10 @@ impl KeyboardSize {
             Self::Keys76 => Some(28..=103),
             // C2 - C7
             Self::Keys61 => Some(36..=96),
+            // C2 - C6
+            Self::Keys49 => Some(36..=84),
+            // C3 - C6
+            Self::Keys37 => Some(48..=84),
             Self::Custom => None,
         }
     }
@@ -99,7 +112,17 @@ impl KeyboardSize {
             Self::Keys88 => locals::settings::keys(88),
             Self::Keys76 => locals::settings::keys(76),
             Self::Keys61 => locals::settings::keys(61),
+            Self::Keys49 => locals::settings::keys(49),
+            Self::Keys37 => locals::settings::keys(37),
             Self::Custom => locals::settings::custom(),
+        }
+    }
+
+    /// Label for the size picker, where there is no space for the full one
+    fn short_label(self) -> String {
+        match self.range() {
+            Some(range) => range.count().to_string(),
+            None => self.label(),
         }
     }
 }
@@ -670,8 +693,12 @@ impl super::MenuScene {
     ) {
         nuon::settings_row()
             .title(locals::settings::keyboard_size())
+            .subtitle(self.state.keyboard_size.label())
             .body(|ui, row_w, row_h| {
-                let labels: Vec<_> = KeyboardSize::ALL.iter().map(|size| size.label()).collect();
+                let labels: Vec<_> = KeyboardSize::ALL
+                    .iter()
+                    .map(|size| size.short_label())
+                    .collect();
                 let selected_idx = KeyboardSize::ALL
                     .iter()
                     .position(|size| *size == self.state.keyboard_size)
@@ -948,4 +975,24 @@ async fn open_sondfont_picker_fut() -> Option<PathBuf> {
     }
 
     file.map(|f| f.path().to_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn keyboard_size_presets() {
+        for (size, keys) in [
+            (KeyboardSize::Keys88, 88),
+            (KeyboardSize::Keys76, 76),
+            (KeyboardSize::Keys61, 61),
+            (KeyboardSize::Keys49, 49),
+            (KeyboardSize::Keys37, 37),
+        ] {
+            let range = size.range().unwrap();
+            assert_eq!(range.clone().count(), keys);
+            assert_eq!(KeyboardSize::from_range(range), size);
+        }
+    }
 }
