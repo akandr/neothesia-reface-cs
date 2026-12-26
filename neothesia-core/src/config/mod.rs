@@ -5,9 +5,10 @@ mod model;
 use model::{
     AppearanceConfig, AppearanceConfigV1, DevicesConfig, DevicesConfigV1, History, HistoryV1,
     LayoutConfig, LayoutConfigV1, Model, PcKeyboardConfig, PcKeyboardConfigV1, PlaybackConfig,
-    PlaybackConfigV1, SynthConfig, SynthConfigV1, WaterfallConfig, WaterfallConfigV1,
+    PlaybackConfigV1, PlayersConfig, PlayersConfigV1, SynthConfig, SynthConfigV1, WaterfallConfig,
+    WaterfallConfigV1,
 };
-pub use model::{ColorSchemaV1, NoteNaming};
+pub use model::{ColorSchemaV1, NoteNaming, Player, SongRecord};
 
 fn ron_options() -> ron::Options {
     ron::Options::default()
@@ -45,6 +46,7 @@ impl Model {
             keyboard_layout,
             appearance,
             pc_keyboard,
+            players,
         } = config;
 
         Self {
@@ -56,6 +58,7 @@ impl Model {
             devices: DevicesConfig::V1(devices),
             appearance: AppearanceConfig::V1(appearance),
             pc_keyboard: PcKeyboardConfig::V1(pc_keyboard),
+            players: PlayersConfig::V1(players),
         }
     }
 
@@ -85,6 +88,15 @@ impl Model {
             pc_keyboard: match self.pc_keyboard {
                 PcKeyboardConfig::V1(v) => v,
             },
+            players: match self.players {
+                PlayersConfig::V1(mut v) => {
+                    if v.players.is_empty() {
+                        v.players.push(Player::default());
+                    }
+                    v.current = v.current.min(v.players.len() - 1);
+                    v
+                }
+            },
         }
     }
 }
@@ -99,6 +111,7 @@ pub struct Config {
     history: HistoryV1,
     keyboard_layout: LayoutConfigV1,
     pc_keyboard: PcKeyboardConfigV1,
+    players: PlayersConfigV1,
 }
 
 impl Default for Config {
@@ -281,6 +294,49 @@ impl Config {
 
     pub fn set_echo_record(&mut self, notes: u32) {
         self.history.echo_record = notes;
+    }
+
+    pub fn library(&self) -> Option<&PathBuf> {
+        self.history.library.as_ref()
+    }
+
+    pub fn set_library(&mut self, library: Option<PathBuf>) {
+        self.history.library = library;
+    }
+
+    /// Never empty
+    pub fn players(&self) -> &[Player] {
+        &self.players.players
+    }
+
+    pub fn current_player(&self) -> usize {
+        self.players.current
+    }
+
+    pub fn set_current_player(&mut self, id: usize) {
+        self.players.current = id.min(self.players.players.len() - 1);
+    }
+
+    pub fn player(&self) -> &Player {
+        &self.players.players[self.players.current]
+    }
+
+    pub fn player_mut(&mut self) -> &mut Player {
+        &mut self.players.players[self.players.current]
+    }
+
+    /// Becomes the current one
+    pub fn add_player(&mut self, name: String) {
+        self.players.players.push(Player {
+            name,
+            ..Default::default()
+        });
+        self.players.current = self.players.players.len() - 1;
+    }
+
+    /// Together with everything they have earned. The last player can not be removed
+    pub fn remove_player(&mut self, id: usize) {
+        self.players.remove(id);
     }
 
     pub fn animation_offset(&self) -> f32 {

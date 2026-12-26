@@ -12,9 +12,14 @@ struct Stage {
     fever: f32,          // 0..1, long combo
     shake: f32,          // 1 right after a miss, fades quickly
     key_width: f32,      // physical pixels
+    demo: vec4<f32>,     // position in bars, part, next part, progress of the change
+    look: vec4<f32>,     // logical size of a pixel (0 = smooth), strength of the monitor effect
+    scroll: vec4<f32>,   // number of letters, position in dots
     bursts: array<vec4<f32>, 24>, // x, age in seconds (< 0 = off), kind (0 hit, 1 miss), seed
     colors: array<vec4<f32>, 24>,
     held: array<vec4<f32>, 8>, // x, strength, kind (0 playing, 1 waiting for the player), seed
+    text: array<vec4<u32>, 32>, // a byte for each letter, 0 is a space
+    font: array<vec4<u32>, 32>, // 8 bytes for each letter, a byte is a column
 }
 
 @group(0) @binding(0)

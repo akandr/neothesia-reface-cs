@@ -55,6 +55,98 @@ pub mod menu {
         }
     }
 
+    pub fn songs() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Piosenki".into(),
+            _ => "Songs".into(),
+        }
+    }
+
+    pub fn choose_folder() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Wybierz folder z piosenkami".into(),
+            _ => "Choose a folder with songs".into(),
+        }
+    }
+
+    pub fn easy() -> String {
+        match LOCAL.as_str() {
+            "pl" => "łatwe".into(),
+            _ => "easy".into(),
+        }
+    }
+
+    pub fn practice() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Ćwicz".into(),
+            _ => "Practice".into(),
+        }
+    }
+
+    /// For somebody who has no name yet
+    pub fn player(id: usize) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Gracz {}", id + 1),
+            _ => format!("Player {}", id + 1),
+        }
+    }
+
+    pub fn who_plays() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Kto gra?".into(),
+            _ => "Who is playing?".into(),
+        }
+    }
+
+    pub fn new_player() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Nowy gracz".into(),
+            _ => "New player".into(),
+        }
+    }
+
+    pub fn type_name() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Wpisz imię i naciśnij Enter".into(),
+            _ => "Type a name and press Enter".into(),
+        }
+    }
+
+    pub fn rename() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Zmień imię".into(),
+            _ => "Rename".into(),
+        }
+    }
+
+    pub fn remove() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Usuń".into(),
+            _ => "Remove".into(),
+        }
+    }
+
+    pub fn remove_for_sure() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Tak, usuń".into(),
+            _ => "Yes, remove".into(),
+        }
+    }
+
+    pub fn remove_question(name: &str) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Usunąć: {name}?"),
+            _ => format!("Remove {name}?"),
+        }
+    }
+
+    pub fn character_and_hat() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Postać i czapka".into(),
+            _ => "Character and hat".into(),
+        }
+    }
+
     pub fn settings() -> String {
         match LOCAL.as_str() {
             "pl" => "Ustawienia".into(),
@@ -646,6 +738,170 @@ pub mod playing {
 
 pub mod party {
     use super::LOCAL;
+
+    pub fn again() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Jeszcze raz".into(),
+            _ => "Once more".into(),
+        }
+    }
+
+    pub fn choose_song() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Inna piosenka".into(),
+            _ => "Another song".into(),
+        }
+    }
+
+    pub fn practice() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Ćwicz trudne".into(),
+            _ => "Practice".into(),
+        }
+    }
+
+    pub fn practice_hint() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Teraz tylko trudne miejsca, najpierw powoli".into(),
+            _ => "Only the difficult parts now, slowly at first".into(),
+        }
+    }
+
+    pub fn practice_again() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Prawie! Jeszcze raz".into(),
+            _ => "Almost! Once more".into(),
+        }
+    }
+
+    pub fn practice_faster() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Super! Teraz trochę szybciej".into(),
+            _ => "Great! A bit faster now".into(),
+        }
+    }
+
+    pub fn practice_slower() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Spokojnie, trochę wolniej".into(),
+            _ => "Easy, a bit slower".into(),
+        }
+    }
+
+    pub fn practice_learned() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Umiesz to! Następne miejsce".into(),
+            _ => "You got it! The next part".into(),
+        }
+    }
+
+    pub fn practice_skipped() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Wrócimy do tego później, następne miejsce".into(),
+            _ => "We will come back to it later, the next part".into(),
+        }
+    }
+
+    pub fn practice_done() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Koniec ćwiczeń, teraz cała piosenka!".into(),
+            _ => "Well practiced, now the whole song!".into(),
+        }
+    }
+
+    pub fn new_record() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Nowy rekord!".into(),
+            _ => "New record!".into(),
+        }
+    }
+
+    pub fn guru() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Nuta nie znaleziona.  Naciśnij właściwy klawisz.".into(),
+            _ => "Note not found.  Press the right key to continue.".into(),
+        }
+    }
+
+    pub fn practice_status((part, parts): (usize, usize), speed: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Trening {part}/{parts}   Tempo {speed}%"),
+            _ => format!("Practice {part}/{parts}   Speed {speed}%"),
+        }
+    }
+
+    pub fn reward(id: &str) -> String {
+        let is_polish = LOCAL.as_str() == "pl";
+        let name = match id {
+            "zipek" => "Zipek",
+            "bum" => "Bum",
+            "nutka" => "Nutka",
+            "kotek" if is_polish => "kotek",
+            "kotek" => "the cat",
+            "bit" if is_polish => "robot Bit",
+            "bit" => "Bit the robot",
+            "dino" if is_polish => "dinozaur",
+            "dino" => "the dinosaur",
+            "party" if is_polish => "czapeczka urodzinowa",
+            "party" => "a party hat",
+            "cap" if is_polish => "czapka z daszkiem",
+            "cap" => "a cap",
+            "cowboy" if is_polish => "kapelusz kowboja",
+            "cowboy" => "a cowboy hat",
+            "wizard" if is_polish => "kapelusz czarodzieja",
+            "wizard" => "a wizard hat",
+            "crown" if is_polish => "korona",
+            "crown" => "a crown",
+            "cosmo" if is_polish => "hełm kosmonauty",
+            "cosmo" => "a space helmet",
+            id => id,
+        };
+        if is_polish {
+            format!("Nagroda: {name}!")
+        } else {
+            format!("You got {name}!")
+        }
+    }
+
+    pub fn next_reward(missing: u32) -> String {
+        match (LOCAL.as_str(), missing) {
+            ("pl", 1) => "Do nagrody brakuje 1 gwiazdki".into(),
+            ("pl", _) => format!("Do nagrody brakuje {missing} gwiazdek"),
+            (_, 1) => "1 star to the next reward".into(),
+            _ => format!("{missing} stars to the next reward"),
+        }
+    }
+
+    /// The font has no Polish letters, nor small ones
+    pub fn scroller(title: &str, author: &str, player: &str, others: &[String]) -> String {
+        let is_polish = LOCAL.as_str() == "pl";
+        let mut text = format!("*** {title} ***   ");
+        if !author.is_empty() {
+            text += &format!("{author}   ");
+        }
+        if !player.is_empty() {
+            let plays = if is_polish {
+                "Na klawiszach"
+            } else {
+                "On the keys"
+            };
+            text += &format!("{plays}: {player} !!!   ");
+        }
+        if !others.is_empty() {
+            let greetings = if is_polish {
+                "Pozdrowienia dla"
+            } else {
+                "Greetings to"
+            };
+            text += &format!("{greetings}: {}   ", others.join(", "));
+        }
+        text += if is_polish {
+            "Pozdro dla wszystkich ze sceny ...   37 klawiszy, 8 głosów, zero litości ...   Nie patrz na scroller, patrz na nuty !!!"
+        } else {
+            "Hello to everyone on the scene ...   37 keys, 8 voices, no mercy ...   Do not read this, watch the notes !!!"
+        };
+        text
+    }
 
     pub fn points(points: u32) -> String {
         match LOCAL.as_str() {

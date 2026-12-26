@@ -117,6 +117,8 @@ pub enum Page {
     Main,
     Settings,
     TrackSelection,
+    Songs,
+    Players,
 }
 
 pub fn connect_io(data: &UiState, ctx: &mut Context) {

@@ -22,6 +22,8 @@ pub struct MidiPlayer {
     band: Band,
     /// Notes that sound together with the one that the song waits for
     held_back: Vec<(u4, MidiMessage)>,
+    /// Notes before this are only to be seen
+    play_from: Duration,
 }
 
 /// Accompaniment that grows when the player does well
@@ -131,6 +133,7 @@ impl MidiPlayer {
             play_along: PlayAlong::new(user_keyboard_range),
             band: Band::new(&song),
             held_back: Vec::new(),
+            play_from: Duration::ZERO,
             song,
             separate_channels,
         };
@@ -175,8 +178,10 @@ impl MidiPlayer {
                     messages.extend(message.map(|message| (u4::new(channel), message)));
                 }
                 PlayerConfig::Human => {
-                    self.play_along
-                        .midi_event(MidiEventSource::File, &event.message);
+                    if event.timestamp >= self.play_from {
+                        self.play_along
+                            .midi_event(MidiEventSource::File, &event.message);
+                    }
 
                     // In Human mode note events from the file are targets for the player,
                     // not notes to be played by the synthesizer. Keep forwarding controller
@@ -224,6 +229,11 @@ impl MidiPlayer {
         for (channel, message) in self.held_back.drain(..) {
             self.output.midi_event(channel, message);
         }
+    }
+
+    /// The player does not have to play anything before this moment of the song
+    pub fn set_play_from(&mut self, time: Duration) {
+        self.play_from = time;
     }
 
     pub fn band_feedback(&mut self, feedback: &[Feedback]) {

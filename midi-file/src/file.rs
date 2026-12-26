@@ -12,6 +12,8 @@ pub struct MidiFile {
     pub measures: Arc<[std::time::Duration]>,
     /// The first instrument name found in the file
     pub instrument_name: Option<String>,
+    /// Text events, free to use for anything
+    pub texts: Arc<[String]>,
 }
 
 impl MidiFile {
@@ -103,6 +105,18 @@ impl MidiFile {
             }
         });
 
+        let texts = smf
+            .tracks
+            .iter()
+            .flatten()
+            .filter_map(|event| match event.kind {
+                TrackEventKind::Meta(MetaMessage::Text(text)) => {
+                    Some(String::from_utf8_lossy(text).into_owned())
+                }
+                _ => None,
+            })
+            .collect();
+
         Ok(Self {
             name,
             format: smf.header.format,
@@ -111,6 +125,7 @@ impl MidiFile {
             tempo_track,
             measures: measures.into(),
             instrument_name,
+            texts,
         })
     }
 }

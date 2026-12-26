@@ -1,6 +1,7 @@
 use midi_file::midly::MidiMessage;
 use neothesia_core::render::{
-    GlowRenderer, GuidelineRenderer, HeldKey, NoteLabels, QuadRenderer, TextRenderer,
+    Backdrop, DemoStyle, GlowRenderer, GuidelineRenderer, HeldKey, NoteLabels, QuadRenderer,
+    TextRenderer,
 };
 use std::time::Duration;
 use winit::{
@@ -15,6 +16,7 @@ use super::{NuonRenderer, Scene};
 use crate::{
     NeothesiaEvent,
     context::Context,
+    crew, library,
     render::WaterfallRenderer,
     scene::MouseToMidiEventState,
     song::{PlayerConfig, Song, duet_split},
@@ -25,7 +27,7 @@ mod keyboard;
 pub use keyboard::Keyboard;
 
 pub(crate) mod midi_player;
-use midi_player::MidiPlayer;
+use midi_player::{Feedback, MidiPlayer};
 
 mod rewind_controller;
 use rewind_controller::RewindController;
@@ -38,7 +40,10 @@ use toast_manager::ToastManager;
 
 mod animation;
 pub(crate) mod party;
-use party::{KeyInfo, Party};
+use party::{KeyInfo, NextStep, Party, PracticeStatus, SongPosition};
+
+mod practice;
+use practice::{Outcome, Practice, Span, Tracker};
 
 mod top_bar;
 
@@ -72,6 +77,13 @@ pub struct PlayingScene {
     since_input_check: Duration,
     since_last_note: Duration,
     keep_awake: Option<KeepAwake>,
+
+    /// Beginnings of the bars, in seconds
+    measures: Vec<f32>,
+    /// Beginnings of the notes that the player has to play, in seconds
+    notes_to_play: Vec<f32>,
+    tracker: Tracker,
+    practice: Option<Practice>,
 }
 
 impl PlayingScene {
@@ -128,12 +140,23 @@ impl PlayingScene {
             .tracks
             .iter()
             .filter(|t| t.player == PlayerConfig::Human)
-            .map(|t| song.file.tracks[t.track_id].notes.len())
-            .sum::<usize>();
+            .flat_map(|t| song.file.tracks[t.track_id].notes.iter())
+            .map(|note| note.start.as_secs_f32())
+            .collect::<Vec<_>>();
+        let measures = song
+            .file
+            .measures
+            .iter()
+            .map(Duration::as_secs_f32)
+            .collect();
+        let backdrop = library::tag(&song.file, "stage")
+            .and_then(DemoStyle::from_name)
+            .map_or(Backdrop::Winter, Backdrop::Demo);
         let party = ctx.config.party_stage().then(|| {
-            let mut party = Party::new(ctx, notes_to_play > 0);
-            if ctx.mode.boss && notes_to_play > 0 {
-                party = party.with_boss(notes_to_play);
+            let mut party = Party::new(ctx, !notes_to_play.is_empty(), backdrop);
+            party.set_text(&scroller_text(ctx, &song));
+            if ctx.mode.boss && !notes_to_play.is_empty() {
+                party = party.with_boss(notes_to_play.len());
             }
             if let Some(split) = split {
                 party = party.with_duet(split);
@@ -167,7 +190,7 @@ impl PlayingScene {
             keyboard.layout(),
         ));
 
-        Self {
+        let mut this = Self {
             keyboard,
             guidelines,
             note_labels,
@@ -194,7 +217,183 @@ impl PlayingScene {
             since_input_check: Duration::ZERO,
             since_last_note: Duration::ZERO,
             keep_awake: None,
+
+            measures,
+            notes_to_play,
+            tracker: Tracker::default(),
+            practice: None,
+        };
+        if std::mem::take(&mut ctx.mode.practice) {
+            this.start_practice(ctx);
         }
+        this
+    }
+
+    fn is_duet(&self) -> bool {
+        let split = self.party.as_ref().and_then(|p| p.duet_split());
+        split.is_some()
+    }
+
+    /// Goes to a moment of the song, forgets everything that was played before
+    fn start_from(&mut self, time: f32) {
+        self.tracker.clear();
+        let time = self.player.leed_in().as_secs_f32() + time;
+        self.player.set_time(Duration::from_secs_f32(time.max(0.0)));
+        self.player.resume();
+        self.keyboard.reset_notes();
+    }
+
+    fn start_over(&mut self) {
+        self.practice = None;
+        self.player.set_play_from(Duration::ZERO);
+        self.start_from(-self.player.leed_in().as_secs_f32());
+        if let Some(party) = &mut self.party {
+            party.set_practice(None);
+            party.restart();
+        }
+    }
+
+    /// Parts that went badly the last time
+    fn start_practice(&mut self, ctx: &Context) {
+        let song = ctx.config.player().songs.get(&self.original_song.file.name);
+        let parts = song.map(|song| song.trouble.clone()).unwrap_or_default();
+        if self.is_duet() {
+            return;
+        }
+        self.practice = Practice::new(parts);
+        if self.practice.is_some() {
+            self.start_part();
+            self.toast_manager.hint(locals::party::practice_hint());
+        }
+    }
+
+    fn start_part(&mut self) {
+        let Some((practice, (from, _))) = self
+            .practice
+            .as_ref()
+            .and_then(|practice| Some((practice, practice.part()?)))
+        else {
+            return;
+        };
+        if let Some(party) = &mut self.party {
+            party.restart();
+            party.set_practice(Some(PracticeStatus {
+                part: practice.progress(),
+                speed: practice.speed(),
+                steps_done: practice.steps_done(),
+            }));
+        }
+        let run_up = practice::RUN_UP * practice.speed();
+        self.player
+            .set_play_from(Duration::from_secs_f32((from - 0.02).max(0.0)));
+        self.start_from(from - run_up);
+    }
+
+    fn update_practice(&mut self, ctx: &mut Context) {
+        let Some(part) = self.practice.as_ref().and_then(Practice::part) else {
+            return;
+        };
+        let is_over = self.player.time_without_lead_in() >= part.1 || self.player.is_finished();
+        if !is_over || !self.player.play_along().are_required_keys_pressed() {
+            return;
+        }
+        let (from, to) = part;
+        let is_inside = |at: &&f32| (from..to).contains(*at);
+        let notes = self.notes_to_play.iter().filter(is_inside).count();
+        let mistakes = self.tracker.mistakes();
+
+        let Some(practice) = &mut self.practice else {
+            return;
+        };
+        let outcome = practice.pass(mistakes, notes);
+        let is_done = practice.part().is_none();
+
+        if outcome == Outcome::Learned {
+            self.forget_trouble(ctx, part);
+        }
+        if let Some(party) = &mut self.party
+            && matches!(outcome, Outcome::Learned | Outcome::Faster)
+        {
+            party.dash();
+        }
+        self.toast_manager.hint(if is_done {
+            locals::party::practice_done()
+        } else {
+            match outcome {
+                Outcome::Again => locals::party::practice_again(),
+                Outcome::Faster => locals::party::practice_faster(),
+                Outcome::Slower => locals::party::practice_slower(),
+                Outcome::Learned => locals::party::practice_learned(),
+                Outcome::Skipped => locals::party::practice_skipped(),
+            }
+        });
+
+        if is_done {
+            self.start_over();
+        } else {
+            self.start_part();
+        }
+    }
+
+    fn forget_trouble(&self, ctx: &mut Context, part: Span) {
+        let songs = &mut ctx.config.player_mut().songs;
+        if let Some(song) = songs.get_mut(&self.original_song.file.name) {
+            song.trouble.retain(|trouble| *trouble != part);
+            ctx.config.save();
+        }
+    }
+
+    /// Call once, after the last note
+    fn save_result(&mut self, ctx: &mut Context) {
+        let is_duet = self.is_duet();
+        let Some(party) = &mut self.party else {
+            return;
+        };
+        let score = *party.score();
+        // Skipping to the end is not playing
+        let is_played = score.hits as usize * 2 >= self.notes_to_play.len();
+        if is_duet || !is_played {
+            return;
+        }
+
+        let trouble = self
+            .tracker
+            .trouble(&self.measures, self.player.length().as_secs_f32());
+        let can_practice = !trouble.is_empty();
+
+        let player = ctx.config.player_mut();
+        let stars_before = player.stars();
+        let song = player
+            .songs
+            .entry(self.original_song.file.name.clone())
+            .or_default();
+        let is_record = song.plays > 0 && score.points > song.points;
+        song.plays += 1;
+        song.stars = song.stars.max(score.stars());
+        song.points = song.points.max(score.points);
+        song.trouble = trouble;
+        let stars = player.stars();
+        // Could be lost if the app was killed later
+        ctx.config.save();
+
+        let mut news = Vec::new();
+        if is_record {
+            news.push(locals::party::new_record());
+        }
+        let rewards = crew::rewards(stars_before, stars);
+        news.extend(rewards.iter().map(|id| locals::party::reward(id)));
+        if rewards.is_empty()
+            && stars > stars_before
+            && let Some(missing) = crew::next_reward(stars)
+        {
+            news.push(locals::party::next_reward(missing));
+        }
+        party.set_news(news, can_practice);
+    }
+
+    fn position(&self) -> SongPosition {
+        let at = self.player.time_without_lead_in().max(0.0);
+        position(&self.measures, at)
     }
 
     fn update_glow(&mut self, delta: Duration) {
@@ -278,18 +477,32 @@ impl PlayingScene {
         }
     }
 
-    fn update_party(&mut self, ctx: &Context, delta: Duration) {
+    fn update_party(&mut self, ctx: &Context, delta: Duration) -> Option<NextStep> {
         let mut feedback = self.player.play_along_mut().take_feedback();
         if !self.player.is_paused() {
             self.player.band_feedback(&feedback);
         }
+        let at = self.player.time_without_lead_in();
+        let position = self.position();
         let Some(party) = &mut self.party else {
-            return;
+            return None;
         };
 
         if self.player.is_paused() {
             // Free to try things out
             feedback.clear();
+        } else {
+            let is_waiting = !self.player.play_along().are_required_keys_pressed();
+            self.tracker.update(at, is_waiting, delta.as_secs_f32());
+        }
+        for feedback in &feedback {
+            match feedback {
+                Feedback::Hit(_) => self.tracker.hit(),
+                Feedback::Miss(_) => self.tracker.miss(at),
+            }
+        }
+        if !self.player.is_finished() && party.is_showing_results() {
+            self.tracker.clear();
         }
         if !self.player.is_finished() {
             party.resume_after_results();
@@ -332,8 +545,9 @@ impl PlayingScene {
             layout.width / layout.range.white_count() as f32,
             &held,
             self.player.is_paused(),
+            position,
             &mut self.nuon,
-        );
+        )
     }
 
     /// Shows which keys belong to whom
@@ -376,14 +590,17 @@ impl PlayingScene {
 
     #[profiling::function]
     fn update_midi_player(&mut self, ctx: &Context, delta: Duration) -> f32 {
-        if self.top_bar.is_looper_active() && self.player.time() > self.top_bar.loop_end_timestamp()
+        if self.practice.is_none()
+            && self.top_bar.is_looper_active()
+            && self.player.time() > self.top_bar.loop_end_timestamp()
         {
             self.player.set_time(self.top_bar.loop_start_timestamp());
             self.keyboard.reset_notes();
         }
 
         if self.player.play_along().are_required_keys_pressed() {
-            let delta = delta.mul_f32(ctx.config.speed_multiplier());
+            let speed = self.practice.as_ref().map_or(1.0, Practice::speed);
+            let delta = delta.mul_f32(ctx.config.speed_multiplier() * speed);
             let midi_events = self.player.update(delta);
             self.keyboard.file_midi_events(&ctx.config, &midi_events);
         } else {
@@ -409,6 +626,46 @@ impl PlayingScene {
     }
 }
 
+/// `at` is in seconds, parts of a bar are counted as well
+fn position(measures: &[f32], at: f32) -> SongPosition {
+    let next = measures.partition_point(|start| *start <= at);
+    let bar = next.saturating_sub(1);
+    let (Some(from), Some(to)) = (measures.get(bar), measures.get(bar + 1)) else {
+        // After the last one, or the file has none
+        let bar_time = match measures {
+            [.., a, b] if b > a => b - a,
+            _ => 2.0,
+        };
+        let from = measures.last().copied().unwrap_or_default();
+        return SongPosition {
+            bar: bar as f32 + (at - from) / bar_time,
+            bar_time,
+        };
+    };
+    let bar_time = (to - from).max(0.001);
+    SongPosition {
+        bar: bar as f32 + (at - from).max(0.0) / bar_time,
+        bar_time,
+    }
+}
+
+/// There is no demo without greetings
+fn scroller_text(ctx: &Context, song: &Song) -> String {
+    let (title, author, _) = library::split_name(&song.file.name);
+    let names = |id: &dyn Fn(usize) -> bool| {
+        ctx.config
+            .players()
+            .iter()
+            .enumerate()
+            .filter(|(i, player)| id(*i) && !player.name.is_empty())
+            .map(|(_, player)| player.name.clone())
+            .collect::<Vec<_>>()
+    };
+    let current = ctx.config.current_player();
+    let player = names(&|i| i == current).join("");
+    locals::party::scroller(&title, &author, &player, &names(&|i| i != current))
+}
+
 /// 0..=1
 fn band_volume(ctx: &Context) -> f32 {
     [0.0, 0.4, 0.7, 1.0][ctx.config.band_volume() as usize]
@@ -425,6 +682,7 @@ impl Scene for PlayingScene {
         self.sounds.update(delta);
         self.rewind_controller.update(&mut self.player, ctx, delta);
 
+        self.update_practice(ctx);
         let time = self.update_midi_player(ctx, delta);
         self.waterfall.update(time);
         self.guidelines.update(
@@ -451,7 +709,7 @@ impl Scene for PlayingScene {
 
         self.duet_divider();
         TopBar::update(self, ctx);
-        self.update_party(ctx, delta);
+        let next_step = self.update_party(ctx, delta);
         self.toast_manager
             .update(&mut self.nuon, ctx.window_state.logical_size.width);
 
@@ -486,10 +744,26 @@ impl Scene for PlayingScene {
             ctx.window_state.scale_factor as f32,
         );
 
-        if self.player.is_finished()
-            && !self.player.is_paused()
-            && self.party.as_mut().is_none_or(Party::finish)
-        {
+        let mut leave = false;
+        match next_step {
+            Some(NextStep::Again) => self.start_over(),
+            Some(NextStep::Practice) => self.start_practice(ctx),
+            Some(NextStep::Menu) => leave = true,
+            None => {
+                if self.practice.is_none() && self.player.is_finished() && !self.player.is_paused()
+                {
+                    let is_showing = |party: &Option<Party>| {
+                        party.as_ref().is_some_and(|p| p.is_showing_results())
+                    };
+                    let was_showing = is_showing(&self.party);
+                    leave = self.party.as_mut().is_none_or(Party::finish);
+                    if !was_showing && is_showing(&self.party) {
+                        self.save_result(ctx);
+                    }
+                }
+            }
+        }
+        if leave {
             ctx.proxy
                 .send_event(NeothesiaEvent::MainMenu(Some(self.original_song.clone())))
                 .ok();

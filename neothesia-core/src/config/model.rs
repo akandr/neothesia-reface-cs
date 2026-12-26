@@ -21,6 +21,8 @@ pub struct Model {
     pub appearance: AppearanceConfig,
     #[serde(default)]
     pub pc_keyboard: PcKeyboardConfig,
+    #[serde(default)]
+    pub players: PlayersConfig,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -80,6 +82,9 @@ pub struct HistoryV1 {
     /// The most notes repeated correctly in the echo game
     #[serde(default)]
     pub echo_record: u32,
+    /// Folder with folders of songs
+    #[serde(default)]
+    pub library: Option<PathBuf>,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -92,6 +97,76 @@ impl Default for History {
         Self::V1(HistoryV1 {
             last_opened_song: None,
             echo_record: 0,
+            library: None,
+        })
+    }
+}
+
+/// The best result of a player in a song
+#[derive(Serialize, Deserialize, Default, Debug, Clone, PartialEq)]
+pub struct SongRecord {
+    /// 1..=3
+    pub stars: u32,
+    pub points: u32,
+    #[serde(default)]
+    pub plays: u32,
+    /// Parts to practice, in seconds of the song
+    #[serde(default)]
+    pub trouble: Vec<(f32, f32)>,
+}
+
+#[derive(Serialize, Deserialize, Default, Debug, Clone)]
+pub struct Player {
+    pub name: String,
+    /// Ids, empty for the default ones
+    #[serde(default)]
+    pub character: String,
+    #[serde(default)]
+    pub hat: String,
+    /// By the name of the file
+    #[serde(default)]
+    pub songs: BTreeMap<String, SongRecord>,
+}
+
+impl Player {
+    pub fn stars(&self) -> u32 {
+        self.songs.values().map(|song| song.stars).sum()
+    }
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+pub struct PlayersConfigV1 {
+    /// Never empty after `Config` was loaded
+    #[serde(default)]
+    pub players: Vec<Player>,
+    #[serde(default)]
+    pub current: usize,
+}
+
+impl PlayersConfigV1 {
+    /// The last one stays, somebody has to play
+    pub fn remove(&mut self, id: usize) {
+        if id >= self.players.len() || self.players.len() == 1 {
+            return;
+        }
+        self.players.remove(id);
+        if id < self.current {
+            self.current -= 1;
+        }
+        self.current = self.current.min(self.players.len() - 1);
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+pub enum PlayersConfig {
+    V1(PlayersConfigV1),
+}
+
+impl Default for PlayersConfig {
+    fn default() -> Self {
+        Self::V1(PlayersConfigV1 {
+            players: Vec::new(),
+            current: 0,
         })
     }
 }
@@ -360,4 +435,35 @@ fn default_output() -> Option<String> {
 
 fn default_octave_shift() -> u8 {
     5
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn removing_players_keeps_the_current_one() {
+        let player = |name: &str| Player {
+            name: name.into(),
+            ..Default::default()
+        };
+        let mut config = PlayersConfigV1 {
+            players: ["a", "b", "c"].map(player).into(),
+            current: 1,
+        };
+        let state = |config: &PlayersConfigV1| {
+            let names: Vec<_> = config.players.iter().map(|p| p.name.clone()).collect();
+            (names.concat(), config.current)
+        };
+
+        config.remove(0);
+        assert_eq!(state(&config), ("bc".into(), 0));
+        config.remove(7);
+        assert_eq!(state(&config), ("bc".into(), 0));
+        config.current = 1;
+        config.remove(1);
+        assert_eq!(state(&config), ("b".into(), 0));
+        config.remove(0);
+        assert_eq!(state(&config), ("b".into(), 0));
+    }
 }

@@ -1,7 +1,7 @@
 use std::sync::Arc;
 
 use crate::{
-    NeothesiaEvent, TransformUniform, config::Config, input_manager::InputManager,
+    NeothesiaEvent, TransformUniform, config::Config, input_manager::InputManager, library::Group,
     output_manager::OutputManager, utils::window::WindowState,
 };
 use neothesia_core::render::{QuadRendererFactory, TextRendererFactory};
@@ -15,6 +15,16 @@ use winit::window::Window;
 pub struct GameMode {
     pub duet: bool,
     pub boss: bool,
+    /// Start with the difficult parts, only once
+    pub practice: bool,
+}
+
+/// Where the player was looking for songs, so that they come back there after playing
+#[derive(Debug, Default)]
+pub struct Shelf {
+    pub is_open: bool,
+    pub group: usize,
+    pub groups: Vec<Group>,
 }
 
 pub struct Context {
@@ -31,6 +41,7 @@ pub struct Context {
     pub input_manager: InputManager,
     pub config: Config,
     pub mode: GameMode,
+    pub shelf: Shelf,
 
     pub proxy: EventLoopProxy<NeothesiaEvent>,
 
@@ -78,6 +89,7 @@ impl Context {
             input_manager: InputManager::new(proxy.clone()),
             config,
             mode: GameMode::default(),
+            shelf: Shelf::default(),
             proxy,
             frame_timestamp: std::time::Instant::now(),
 

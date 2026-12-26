@@ -4,7 +4,7 @@
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use midi_file::midly::{MidiMessage, num::u4};
-use neothesia_core::render::{HeldKey, QuadRenderer, TextRenderer};
+use neothesia_core::render::{Backdrop, HeldKey, QuadRenderer, TextRenderer};
 use winit::{
     event::WindowEvent,
     keyboard::{Key, NamedKey},
@@ -22,7 +22,7 @@ use crate::{
         playing_scene::{
             Keyboard,
             midi_player::Feedback,
-            party::{KeyInfo, Party},
+            party::{KeyInfo, Party, SongPosition},
             sounds::SongSounds,
             toast_manager::ToastManager,
         },
@@ -262,7 +262,7 @@ impl EchoScene {
             mouse_to_midi_state: MouseToMidiEventState::default(),
             toast_manager: ToastManager::default(),
 
-            party: Party::new(ctx, true),
+            party: Party::new(ctx, true, Backdrop::Winter),
             game: Game::new(first_key, seed),
             feedback: Vec::new(),
             best: ctx.config.echo_record(),
@@ -365,6 +365,10 @@ impl EchoScene {
             layout.width / layout.range.white_count() as f32,
             &held,
             false,
+            SongPosition {
+                bar: 0.0,
+                bar_time: 1.0,
+            },
             &mut self.nuon,
         );
     }

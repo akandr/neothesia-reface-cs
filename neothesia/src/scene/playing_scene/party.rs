@@ -6,13 +6,19 @@ use std::time::Duration;
 use bytes::Bytes;
 use neothesia_core::{
     Rect,
-    render::{Burst, HeldKey, Image, ImageRenderer, PartyStageRenderer, StageFrame},
+    render::{Backdrop, Burst, HeldKey, Image, ImageRenderer, PartyStageRenderer, StageFrame},
 };
 
 use super::midi_player::Feedback;
-use crate::{context::Context, locals};
+use crate::{
+    context::Context,
+    crew::{self, CHARACTERS, Character},
+    locals,
+};
 
 const RESULTS_TIME: f32 = 12.0;
+/// There is something to choose from
+const RESULTS_TIME_WITH_PRACTICE: f32 = 25.0;
 const DASH_TIME: f32 = 1.5;
 const POPUP_TIME: f32 = 0.8;
 
@@ -72,6 +78,11 @@ impl Score {
         (1 + self.combo / 10).min(4)
     }
 
+    /// Enough of them to call the computer names
+    fn is_crashed(&self) -> bool {
+        self.misses_in_row >= 4
+    }
+
     /// One slip is fine, the professor needs two in a row
     fn villain_wins(&self) -> bool {
         self.misses_in_row >= 2
@@ -92,6 +103,7 @@ struct Actor {
     calm: Image,
     excited: Image,
     is_excited: bool,
+    hat: Option<(Image, &'static Character)>,
 }
 
 impl Actor {
@@ -101,7 +113,22 @@ impl Actor {
             calm: image(calm),
             excited: image(excited),
             is_excited: false,
+            hat: None,
         }
+    }
+
+    fn character(ctx: &Context, character: &'static Character, hat: Option<&crew::Hat>) -> Self {
+        let mut actor = Self::new(
+            ctx,
+            character.image(false, hat.is_some()),
+            character.image(true, hat.is_some()),
+        );
+        actor.hat = hat.map(|hat| {
+            let bytes = Bytes::from_static(hat.image);
+            let image = Image::new(&ctx.gpu.device, &ctx.gpu.queue, bytes);
+            (image, character)
+        });
+        actor
     }
 
     /// `x` is the center, `y` the feet. `squash` > 0 makes the actor low and wide
@@ -113,10 +140,19 @@ impl Actor {
         } else {
             &mut self.calm
         };
-        image.set_rect(
-            Rect::new((x - w / 2.0, y - h).into(), (w, h).into()),
-            [0.0; 4],
-        );
+        let rect = [x - w / 2.0, y - h, w, h];
+        let to_rect = |[x, y, w, h]: [f32; 4]| Rect::new((x, y).into(), (w, h).into());
+        image.set_rect(to_rect(rect), [0.0; 4]);
+        if let Some((hat, character)) = &mut self.hat {
+            hat.set_rect(to_rect(character.hat_rect(rect)), [0.0; 4]);
+        }
+    }
+
+    fn render<'a>(&'a self, images: &'a ImageRenderer, rpass: &mut wgpu_jumpstart::RenderPass<'a>) {
+        images.render(rpass, self.image());
+        if let Some((hat, _)) = &self.hat {
+            images.render(rpass, hat);
+        }
     }
 
     fn image(&self) -> &Image {
@@ -184,9 +220,33 @@ struct Duet {
     points: [u32; 2],
 }
 
+/// What to do after the song
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NextStep {
+    Again,
+    Practice,
+    Menu,
+}
+
+/// Shown instead of the score while practicing
+pub struct PracticeStatus {
+    /// Number of the part, and how many are there
+    pub part: (usize, usize),
+    pub speed: f32,
+    /// 0..=1
+    pub steps_done: f32,
+}
+
+/// Where the song is
+pub struct SongPosition {
+    pub bar: f32,
+    pub bar_time: f32,
+}
+
 pub struct Party {
     stage: PartyStageRenderer,
     images: ImageRenderer,
+    /// The one in the middle belongs to the player
     crew: [Actor; 3],
     villain: Actor,
 
@@ -207,6 +267,10 @@ pub struct Party {
     results_for: Option<f32>,
     boss: Option<Boss>,
     duet: Option<Duet>,
+    practice: Option<PracticeStatus>,
+    /// Good news to show with the results
+    news: Vec<String>,
+    can_practice: bool,
 }
 
 /// Same as the notes
@@ -261,15 +325,81 @@ macro_rules! art {
     };
 }
 
+fn practice_panel(ui: &mut nuon::Ui, win_w: f32, practice: &PracticeStatus) {
+    let (w, h) = (320.0, 74.0);
+    let (x, y) = ((win_w - w) / 2.0, 82.0);
+    nuon::quad()
+        .pos(x, y)
+        .size(w, h)
+        .color([24, 14, 62, 225])
+        .border_radius([18.0; 4])
+        .border_color([255, 146, 81])
+        .border_width(3.0)
+        .build(ui);
+    let text = locals::party::practice_status(practice.part, (practice.speed * 100.0) as u32);
+    nuon::label()
+        .text(text)
+        .font_size(20.0)
+        .pos(x, y + 8.0)
+        .size(w, 30.0)
+        .bold(true)
+        .build(ui);
+
+    let bar_w = w - 40.0;
+    let done = (bar_w * practice.steps_done).max(14.0);
+    for (w, color) in [(bar_w, [60, 48, 104]), (done, [255, 170, 60])] {
+        nuon::quad()
+            .pos(x + 20.0, y + 46.0)
+            .size(w, 14.0)
+            .color(color)
+            .border_radius([7.0; 4])
+            .build(ui);
+    }
+}
+
+/// What Amiga showed when it had enough
+fn guru_meditation(ui: &mut nuon::Ui, win_w: f32, time: f32, misses: u32) {
+    let w = 470.0_f32.min(win_w - 20.0);
+    let (x, y) = ((win_w - w) / 2.0, 160.0);
+    let is_on = time.fract() < 0.6;
+    nuon::quad()
+        .pos(x, y)
+        .size(w, 82.0)
+        .color([0, 0, 0])
+        .border_color(if is_on { [255, 20, 10] } else { [40, 0, 0] })
+        .border_width(6.0)
+        .build(ui);
+    let lines = [
+        locals::party::guru(),
+        format!("Guru Meditation #{:08X}.0000FA15", misses),
+    ];
+    for (i, line) in lines.into_iter().enumerate() {
+        nuon::label()
+            .text(line)
+            .font_size(18.0)
+            .pos(x, y + 14.0 + 26.0 * i as f32)
+            .size(w, 26.0)
+            .color([255, 40, 25])
+            .bold(true)
+            .build(ui);
+    }
+}
+
 impl Party {
-    pub fn new(ctx: &Context, has_player: bool) -> Self {
+    pub fn new(ctx: &Context, has_player: bool, backdrop: Backdrop) -> Self {
+        let player = ctx.config.player();
+        let lead = crew::character(&player.character);
+        // The first ones are friends of everybody
+        let mut friends = CHARACTERS.iter().filter(|c| c.id != lead.id);
+        let mut friend = || friends.next().unwrap_or(lead);
+
         Self {
-            stage: PartyStageRenderer::new(&ctx.gpu),
+            stage: PartyStageRenderer::new(&ctx.gpu, backdrop),
             images: ImageRenderer::new(&ctx.gpu.device, ctx.gpu.texture_format, &ctx.transform),
             crew: [
-                Actor::new(ctx, art!("bum_idle"), art!("bum_cheer")),
-                Actor::new(ctx, art!("zipek_idle"), art!("zipek_cheer")),
-                Actor::new(ctx, art!("nutka_idle"), art!("nutka_cheer")),
+                Actor::character(ctx, friend(), None),
+                Actor::character(ctx, lead, crew::hat(&player.hat)),
+                Actor::character(ctx, friend(), None),
             ],
             villain: Actor::new(ctx, art!("falsz_grump"), art!("falsz_laugh")),
             score: Score::new(),
@@ -286,7 +416,33 @@ impl Party {
             results_for: None,
             boss: None,
             duet: None,
+            practice: None,
+            news: Vec::new(),
+            can_practice: false,
         }
+    }
+
+    fn is_demo(&self) -> bool {
+        matches!(self.stage.backdrop(), Backdrop::Demo(_))
+    }
+
+    /// Flies over the demo
+    pub fn set_text(&mut self, text: &str) {
+        self.stage.set_text(text);
+    }
+
+    pub fn score(&self) -> &Score {
+        &self.score
+    }
+
+    pub fn set_practice(&mut self, practice: Option<PracticeStatus>) {
+        self.practice = practice;
+    }
+
+    /// For the results
+    pub fn set_news(&mut self, news: Vec<String>, can_practice: bool) {
+        self.news = news;
+        self.can_practice = can_practice;
     }
 
     /// `notes` is how many there are to play
@@ -368,19 +524,30 @@ impl Party {
                 }
             }
         }
-        self.results_for.is_some_and(|t| t > RESULTS_TIME)
+        let time = if self.can_practice {
+            RESULTS_TIME_WITH_PRACTICE
+        } else {
+            RESULTS_TIME
+        };
+        self.results_for.is_some_and(|t| t > time)
     }
 
     /// The song goes on, for example it got rewound from the results screen
     pub fn resume_after_results(&mut self) {
-        if self.results_for.take().is_some() {
-            self.score = Score::new();
-            if let Some(boss) = &mut self.boss {
-                *boss = Boss::new(boss.notes);
-            }
-            if let Some(duet) = &mut self.duet {
-                duet.points = [0; 2];
-            }
+        if self.results_for.is_some() {
+            self.restart();
+        }
+    }
+
+    pub fn restart(&mut self) {
+        self.results_for = None;
+        self.news.clear();
+        self.score = Score::new();
+        if let Some(boss) = &mut self.boss {
+            *boss = Boss::new(boss.notes);
+        }
+        if let Some(duet) = &mut self.duet {
+            duet.points = [0; 2];
         }
     }
 
@@ -397,8 +564,9 @@ impl Party {
         key_width: f32,
         held: &[HeldKey],
         paused: bool,
+        position: SongPosition,
         ui: &mut nuon::Ui,
-    ) {
+    ) -> Option<NextStep> {
         // Long frames would make the smoothing overshoot
         let delta = delta.as_secs_f32().min(0.1);
         let win = ctx.window_state.logical_size;
@@ -458,6 +626,8 @@ impl Party {
             fever: self.fever,
             key_width,
             held,
+            bar: position.bar,
+            bar_time: position.bar_time,
         });
 
         self.place_actors(win.width, keyboard_y, mood, villain, results);
@@ -466,15 +636,16 @@ impl Party {
             self.hud(ui, win.width);
             self.popups(ui, keyboard_y);
         }
-        if results {
-            self.results(ui, win.width, keyboard_y);
+        if !results {
+            return None;
         }
+        self.results(ui, win.width, keyboard_y)
     }
 
     fn place_actors(&mut self, w: f32, floor: f32, mood: f32, villain: bool, results: bool) {
         let size = (floor * 0.34).min(w * 0.17);
         let spots = if results {
-            [0.27, 0.5, 0.73]
+            [0.2, 0.5, 0.8]
         } else {
             [0.62, 0.77, 0.92]
         };
@@ -513,7 +684,7 @@ impl Party {
         let mut presence = self.gloom;
         let mut laughs = (self.time * 1.7).sin() > -0.3;
         let mut x = w * 0.24 + (self.time * 1.3).sin() * w * 0.04;
-        if let Some(boss) = &self.boss {
+        if let Some(boss) = self.boss.as_ref().filter(|_| self.practice.is_none()) {
             let since_end = self.results_for.unwrap_or_default();
             presence = match boss.defeated {
                 Some(true) => (1.0 - since_end * 0.8).max(0.0),
@@ -524,6 +695,9 @@ impl Party {
             let hurt = (1.0 - boss.since_hit / 0.35).max(0.0);
             x += hurt * (self.time * 70.0).sin() * 9.0;
             laughs = boss.defeated == Some(false) || (villain && hurt == 0.0);
+        }
+        if self.is_demo() && self.boss.is_none() {
+            presence = 0.0;
         }
         self.villain_presence = presence;
         let y = floor * (0.62 + bob) * presence - size * 0.3 * (1.0 - presence);
@@ -546,6 +720,14 @@ impl Party {
                     .build(ui);
             }
         };
+
+        if let Some(practice) = &self.practice {
+            practice_panel(ui, w, practice);
+            return;
+        }
+        if self.is_demo() && self.score.is_crashed() && !self.is_showing_results() {
+            guru_meditation(ui, w, self.time, self.score.misses);
+        }
 
         // The results have it all
         if !self.is_showing_results() {
@@ -581,7 +763,7 @@ impl Party {
                 10..13 => Some(locals::party::cheer(0)),
                 25..28 => Some(locals::party::cheer(1)),
                 50..53 => Some(locals::party::cheer(2)),
-                _ if self.score.villain_wins() => Some(locals::party::villain()),
+                _ if self.score.villain_wins() && !self.is_demo() => Some(locals::party::villain()),
                 _ => None,
             };
             if let Some(cheer) = cheer {
@@ -610,14 +792,15 @@ impl Party {
         }
     }
 
-    fn results(&self, ui: &mut nuon::Ui, win_w: f32, floor: f32) {
-        let (w, h) = (460.0, 190.0);
-        let (x, y) = ((win_w - w) / 2.0, (floor * 0.36 - h / 2.0).max(85.0));
+    fn results(&self, ui: &mut nuon::Ui, win_w: f32, floor: f32) -> Option<NextStep> {
+        let news_h = 26.0 * self.news.len() as f32;
+        let (w, h) = (460.0, 190.0 + news_h);
+        let (x, y) = ((win_w - w) / 2.0, (floor * 0.34 - h / 2.0).max(85.0));
 
         nuon::quad()
             .pos(x, y)
             .size(w, h)
-            .color([24, 14, 62, 225])
+            .color([24, 14, 62, 248])
             .border_radius([22.0; 4])
             .border_color([120, 240, 255])
             .border_width(3.0)
@@ -672,15 +855,59 @@ impl Party {
                     .build(ui);
             }
         }
+        for (i, news) in self.news.iter().enumerate() {
+            let dy = 160.0 + 26.0 * i as f32;
+            line(ui, dy, 20.0, [255, 205, 50], news.clone());
+        }
+
+        let mut buttons = vec![
+            (NextStep::Again, locals::party::again(), [58, 110, 220]),
+            (NextStep::Menu, locals::party::choose_song(), [90, 70, 170]),
+        ];
+        if self.can_practice {
+            let practice = locals::party::practice();
+            buttons.insert(0, (NextStep::Practice, practice, [226, 104, 34]));
+        }
+        let gap = 10.0;
+        let count = buttons.len() as f32;
+        let button_w = (w - gap * (count - 1.0)) / count;
+        let mut next = None;
+        for (i, (step, text, color)) in buttons.into_iter().enumerate() {
+            let light = color.map(|c: u8| c.saturating_add(28));
+            if nuon::button()
+                .id(nuon::Id::hash(("results", i)))
+                .pos(x + (button_w + gap) * i as f32, y + h + 12.0)
+                .size(button_w, 46.0)
+                .color(color)
+                .hover_color(light)
+                .preseed_color(light)
+                .border_radius([14.0; 4])
+                .label_layout(
+                    nuon::TextLayout::new(text)
+                        .size(17.0)
+                        .bold(true)
+                        .text_justify(nuon::TextAlign::Center)
+                        .text_align(nuon::TextAlign::Center),
+                )
+                .build(ui)
+            {
+                next = Some(step);
+            }
+        }
+        next
     }
 
     pub fn render_background<'a>(&'a self, rpass: &mut wgpu_jumpstart::RenderPass<'a>) {
         self.stage.render_stage(rpass);
-        for actor in &self.crew {
-            self.images.render(rpass, actor.image());
+        if !self.is_demo() {
+            for actor in &self.crew {
+                actor.render(&self.images, rpass);
+            }
+        } else if self.is_showing_results() {
+            self.crew[1].render(&self.images, rpass);
         }
         if self.villain_presence > 0.02 {
-            self.images.render(rpass, self.villain.image());
+            self.villain.render(&self.images, rpass);
         }
     }
 

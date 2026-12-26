@@ -3,15 +3,22 @@ use bytes::Bytes;
 use state::{Page, UiState};
 
 mod midi_picker;
-use midi_picker::{is_midi_file, open_midi_file, open_midi_file_picker};
+pub use midi_picker::is_midi_file;
+use midi_picker::{open_midi_file, open_midi_file_picker};
 
 mod neo_btn;
 use neo_btn::{neo_btn, neo_btn_icon};
 
+mod players;
 mod settings;
+mod songs;
 mod tracks;
 
-use std::{collections::HashSet, future::Future, time::Duration};
+use std::{
+    collections::{HashMap, HashSet},
+    future::Future,
+    time::Duration,
+};
 
 use crate::utils::{BoxFuture, noop_waker_ref, window::WinitEvent};
 use neothesia_core::render::{BgPipeline, ImageIdentifier, QuadRenderer, TextRenderer};
@@ -76,11 +83,20 @@ pub struct MenuScene {
     nuon: nuon::Ui,
 
     midi_input_state: MidiInputState,
+
+    /// By the place on the screen and the address of the file
+    pictures: HashMap<(String, usize), ImageIdentifier>,
+    typing: Option<players::Typing>,
+    /// The current player is about to be removed, waiting for the second click
+    removing: bool,
 }
 
 impl MenuScene {
     pub fn new(ctx: &mut Context, song: Option<Song>) -> Self {
-        let iced_state = UiState::new(ctx, song);
+        let mut iced_state = UiState::new(ctx, song);
+        if ctx.shelf.is_open {
+            songs::open(&mut iced_state, ctx);
+        }
 
         let quad_pipeline = ctx.quad_renderer_factory.new_renderer();
         let text_renderer = ctx.text_renderer_factory.new_renderer();
@@ -108,6 +124,9 @@ impl MenuScene {
             quad_pipeline,
             nuon: nuon::Ui::new(),
             midi_input_state: MidiInputState::default(),
+            pictures: HashMap::new(),
+            typing: None,
+            removing: false,
         }
     }
 
@@ -132,6 +151,8 @@ impl MenuScene {
             Page::Main => self.main_page_ui(ctx, &mut nuon),
             Page::Settings => self.settings_page_ui(ctx, &mut nuon),
             Page::TrackSelection => self.tracks_page_ui(ctx, &mut nuon),
+            Page::Songs => self.songs_page_ui(ctx, &mut nuon),
+            Page::Players => self.players_page_ui(ctx, &mut nuon),
         }
 
         self.nuon = nuon;
@@ -198,6 +219,10 @@ impl MenuScene {
         let post_logo_gap = 40.0;
 
         nuon::translate()
+            .pos(win_w - players::BADGE_W - 16.0, 16.0)
+            .build(ui, |ui| self.player_badge(ctx, ui));
+
+        nuon::translate()
             .x(win_w / 2.0)
             .y(win_h / 5.0)
             .build(ui, |ui| {
@@ -210,13 +235,8 @@ impl MenuScene {
                     .x(-w / 2.0)
                     .y(logo_h + post_logo_gap)
                     .build(ui, |ui| {
-                        if neo_btn()
-                            .size(w, h)
-                            .label(locals::menu::select_file())
-                            .build(ui)
-                        {
-                            self.futures
-                                .push(open_midi_file_picker(&mut self.state, ctx));
+                        if neo_btn().size(w, h).label(locals::menu::songs()).build(ui) {
+                            songs::open(&mut self.state, ctx);
                         }
 
                         nuon::translate().y(h + gap).add_to_current(ui);
@@ -404,7 +424,15 @@ impl Scene for MenuScene {
         } else if event.left_mouse_released() {
             self.nuon.mouse_up();
         } else if event.back_mouse_pressed() {
-            self.state.go_back();
+            match self.state.current() {
+                Page::Songs => self.leave_songs(ctx),
+                Page::Players => self.leave_players(ctx),
+                _ => self.state.go_back(),
+            }
+        }
+
+        if self.type_name(ctx, event) {
+            return;
         }
 
         match self.state.current() {
@@ -441,6 +469,16 @@ impl Scene for MenuScene {
 
                 if event.key_pressed(Key::Character("f")) {
                     state::freeplay(&self.state, ctx);
+                }
+            }
+            Page::Songs => {
+                if event.key_pressed(Key::Named(NamedKey::Escape)) {
+                    self.leave_songs(ctx);
+                }
+            }
+            Page::Players => {
+                if event.key_pressed(Key::Named(NamedKey::Escape)) {
+                    self.leave_players(ctx);
                 }
             }
             Page::Settings => {

@@ -1,6 +1,8 @@
 use bytemuck::{Pod, Zeroable};
 use wgpu_jumpstart::{Gpu, Shape, Uniform, wgpu};
 
+mod font;
+
 const MAX_BURSTS: usize = 24;
 const MAX_HELD: usize = 8;
 
@@ -11,6 +13,90 @@ pub enum Burst {
     Miss,
 }
 
+/// What is behind the notes
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Backdrop {
+    /// Winter race track, for the crew to jump on
+    Winter,
+    Demo(DemoStyle),
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DemoStyle {
+    Oldschool,
+    Farbrausch,
+    Amiga,
+    Atari,
+    Synthwave,
+    City,
+    Space,
+    Desert,
+    Sea,
+    Campfire,
+}
+
+impl DemoStyle {
+    pub fn from_name(name: &str) -> Option<Self> {
+        Some(match name {
+            "demo" => Self::Oldschool,
+            "farbrausch" => Self::Farbrausch,
+            "amiga" => Self::Amiga,
+            "atari" => Self::Atari,
+            "synthwave" => Self::Synthwave,
+            "city" => Self::City,
+            "space" => Self::Space,
+            "desert" => Self::Desert,
+            "sea" => Self::Sea,
+            "campfire" => Self::Campfire,
+            _ => return None,
+        })
+    }
+
+    /// See `part` in the shader
+    fn parts(self) -> &'static [u8] {
+        match self {
+            Self::Oldschool => &[1, 0, 4, 13, 3, 12, 2],
+            Self::Farbrausch => &[5, 6, 4, 5, 1],
+            Self::Amiga => &[2, 7, 3, 12, 13, 0],
+            Self::Atari => &[8, 2, 1, 13],
+            Self::Synthwave => &[9, 12, 15],
+            Self::City => &[15],
+            Self::Space => &[14],
+            Self::Desert => &[10],
+            Self::Sea => &[16],
+            Self::Campfire => &[11],
+        }
+    }
+
+    /// Logical size, 0 is smooth
+    fn pixel(self) -> f32 {
+        match self {
+            Self::Atari => 5.0,
+            Self::Amiga | Self::Oldschool => 2.5,
+            _ => 0.0,
+        }
+    }
+
+    fn monitor(self) -> f32 {
+        match self {
+            Self::Atari | Self::Amiga | Self::Oldschool => 1.0,
+            Self::Synthwave | Self::Farbrausch => 0.5,
+            _ => 0.0,
+        }
+    }
+
+    /// Part, the next one and progress of the change between them
+    fn part_at(self, bar: f32, bars_per_part: f32) -> [f32; 3] {
+        let parts = self.parts();
+        let at = bar.max(0.0) / bars_per_part;
+        let part = |i: usize| parts[i % parts.len()] as f32;
+        // The change takes the last bar
+        let change = ((at.fract() - 1.0) * bars_per_part + 1.0).clamp(0.0, 1.0);
+        let i = at as usize;
+        [part(i), part(i + 1), change]
+    }
+}
+
 /// A key with a continuous effect, `x` is the logical center of it
 pub struct HeldKey {
     pub x: f32,
@@ -18,11 +104,13 @@ pub struct HeldKey {
     pub is_awaited: bool,
 }
 
-/// Animated winter race track, drawn behind the notes, with star bursts above them
+/// Animated backdrop, drawn behind the notes, with star bursts above them
 pub struct PartyStageRenderer {
     stage_pipeline: wgpu::RenderPipeline,
     bursts_pipeline: wgpu::RenderPipeline,
+    monitor_pipeline: Option<wgpu::RenderPipeline>,
     fullscreen_quad: Shape,
+    backdrop: Backdrop,
     uniform: Uniform<StageUniform>,
     queue: wgpu::Queue,
     next_burst: usize,
@@ -41,22 +129,28 @@ pub struct StageFrame<'a> {
     /// Logical width of a white key
     pub key_width: f32,
     pub held: &'a [HeldKey],
+    /// Position in the song
+    pub bar: f32,
+    /// How long a bar takes
+    pub bar_time: f32,
 }
 
 impl PartyStageRenderer {
-    pub fn new(gpu: &Gpu) -> Self {
+    pub fn new(gpu: &Gpu, backdrop: Backdrop) -> Self {
         let shader = gpu
             .device
             .create_shader_module(wgpu::ShaderModuleDescriptor {
                 label: Some("PartyStageRenderer::shader"),
-                source: wgpu::ShaderSource::Wgsl(include_str!("./shader.wgsl").into()),
+                source: wgpu::ShaderSource::Wgsl(
+                    concat!(include_str!("./shader.wgsl"), include_str!("./demo.wgsl")).into(),
+                ),
             });
 
-        let uniform = Uniform::new(
-            &gpu.device,
-            StageUniform::default(),
-            wgpu::ShaderStages::FRAGMENT,
-        );
+        let mut data = StageUniform::default();
+        if let Backdrop::Demo(style) = backdrop {
+            data.look = [style.pixel(), style.monitor(), 0.0, 0.0];
+        }
+        let uniform = Uniform::new(&gpu.device, data, wgpu::ShaderStages::FRAGMENT);
 
         let layout = &gpu
             .device
@@ -82,8 +176,15 @@ impl PartyStageRenderer {
                 })
         };
 
+        let (stage, has_monitor) = match backdrop {
+            Backdrop::Winter => ("fs_stage", false),
+            Backdrop::Demo(style) => ("fs_demo", style.monitor() > 0.0),
+        };
+
         Self {
-            stage_pipeline: pipeline("fs_stage"),
+            stage_pipeline: pipeline(stage),
+            monitor_pipeline: has_monitor.then(|| pipeline("fs_crt")),
+            backdrop,
             bursts_pipeline: pipeline("fs_bursts"),
             fullscreen_quad: Shape::new_fullscreen_quad(&gpu.device),
             uniform,
@@ -91,6 +192,20 @@ impl PartyStageRenderer {
             next_burst: 0,
         }
     }
+
+    pub fn backdrop(&self) -> Backdrop {
+        self.backdrop
+    }
+
+    /// Text that flies over the demo, starts from the beginning
+    pub fn set_text(&mut self, text: &str) {
+        let (text, len) = font::encode(text);
+        self.uniform.data.text = text;
+        self.uniform.data.scroll = [len as f32, Self::BEFORE_TEXT, 0.0, 0.0];
+    }
+
+    /// Distance to the first letter, in dots of the font
+    const BEFORE_TEXT: f32 = -90.0;
 
     /// `x` is a logical position
     pub fn burst(&mut self, x: f32, kind: Burst) {
@@ -125,6 +240,18 @@ impl PartyStageRenderer {
         data.pulse *= (-7.0 * frame.delta).exp();
         data.shake *= (-6.0 * frame.delta).exp();
 
+        if let Backdrop::Demo(style) = self.backdrop {
+            // Parts change every eight bars, or more if they are short
+            let bars = (8.0 * (2.0 / frame.bar_time.max(0.1)).max(1.0)).round();
+            let [part, next, change] = style.part_at(frame.bar, bars);
+            data.demo = [frame.bar, part, next, change];
+            let [len, position, ..] = &mut data.scroll;
+            *position += frame.delta * 42.0;
+            if *position > *len * 6.0 + 90.0 {
+                *position = Self::BEFORE_TEXT;
+            }
+        }
+
         data.held = [[0.0; 4]; MAX_HELD];
         for (out, key) in data.held.iter_mut().zip(frame.held) {
             let kind = if key.is_awaited { 1.0 } else { 0.0 };
@@ -149,6 +276,9 @@ impl PartyStageRenderer {
         let data = &self.uniform.data;
         if data.bursts.iter().any(|b| b[1] >= 0.0) || data.held.iter().any(|k| k[1] > 0.0) {
             self.draw(rpass, &self.bursts_pipeline);
+        }
+        if let Some(pipeline) = &self.monitor_pipeline {
+            self.draw(rpass, pipeline);
         }
     }
 
@@ -178,9 +308,14 @@ struct StageUniform {
     fever: f32,
     shake: f32,
     key_width: f32,
+    demo: [f32; 4],
+    look: [f32; 4],
+    scroll: [f32; 4],
     bursts: [[f32; 4]; MAX_BURSTS],
     colors: [[f32; 4]; MAX_BURSTS],
     held: [[f32; 4]; MAX_HELD],
+    text: font::Packed,
+    font: font::Packed,
 }
 
 impl Default for StageUniform {
@@ -197,9 +332,29 @@ impl Default for StageUniform {
             fever: 0.0,
             shake: 0.0,
             key_width: 1.0,
+            demo: [0.0; 4],
+            look: [0.0; 4],
+            scroll: [0.0; 4],
             bursts: [[0.0, -1.0, 0.0, 0.0]; MAX_BURSTS],
             colors: [[0.0; 4]; MAX_BURSTS],
             held: [[0.0; 4]; MAX_HELD],
+            text: font::encode("").0,
+            font: font::packed(),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn parts_follow_the_bars() {
+        let style = DemoStyle::Atari;
+        assert_eq!(style.part_at(-1.0, 8.0), [8.0, 2.0, 0.0]);
+        assert_eq!(style.part_at(6.9, 8.0), [8.0, 2.0, 0.0]);
+        assert_eq!(style.part_at(7.5, 8.0), [8.0, 2.0, 0.5]);
+        assert_eq!(style.part_at(8.0, 8.0), [2.0, 1.0, 0.0]);
+        assert_eq!(style.part_at(32.0, 8.0), [8.0, 2.0, 0.0]);
     }
 }

@@ -1,8 +1,10 @@
 #![allow(clippy::collapsible_match, clippy::single_match)]
 
 mod context;
+mod crew;
 mod icons;
 mod input_manager;
+mod library;
 mod locals;
 mod output_manager;
 mod reface_cs;
@@ -391,6 +393,13 @@ impl ApplicationHandler<NeothesiaEvent> for NeothesiaBootstrap {
             }
         } else {
             app.window_event(event_loop, window_id, &event)
+        }
+    }
+
+    /// Nothing gets dropped when the app is closed from the menu of macOS
+    fn exiting(&mut self, _event_loop: &winit::event_loop::ActiveEventLoop) {
+        if let Some(app) = self.0.as_ref() {
+            app.context.config.save();
         }
     }
 
