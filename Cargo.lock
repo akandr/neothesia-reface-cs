@@ -1637,6 +1637,8 @@ dependencies = [
  "neothesia-core",
  "neothesia-image",
  "nuon",
+ "objc2 0.6.5",
+ "objc2-foundation 0.3.2",
  "oxisynth",
  "piano-layout",
  "pollster",

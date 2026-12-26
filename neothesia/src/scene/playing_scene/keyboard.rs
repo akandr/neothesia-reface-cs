@@ -111,6 +111,13 @@ impl Keyboard {
         self.renderer.reset_notes()
     }
 
+    pub fn release_user_notes(&mut self) {
+        for key in self.renderer.key_states_mut() {
+            key.set_pressed_by_user(false, &self.pressed_by_user_colors);
+        }
+        self.renderer.invalidate_quad_cache();
+    }
+
     pub fn user_midi_event(&mut self, message: &MidiMessage) {
         let range_start = self.range().start() as usize;
 

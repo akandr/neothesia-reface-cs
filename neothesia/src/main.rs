@@ -118,11 +118,20 @@ impl Neothesia {
                     return;
                 }
 
-                let delta = self.context.frame_timestamp.elapsed();
+                // After the window was hidden for a while, continue where we left off
+                // rather than skipping a part of the song
+                let delta = self
+                    .context
+                    .frame_timestamp
+                    .elapsed()
+                    .min(Duration::from_millis(100));
                 self.context.frame_timestamp = std::time::Instant::now();
 
                 self.update(delta);
                 self.render();
+                // Has to happen even if there was no surface to render to, as otherwise glyphs
+                // of the skipped frames pile up until the atlas is full
+                self.context.text_renderer_factory.end_frame();
                 profiling::finish_frame!();
             }
             WindowEvent::CloseRequested => {
@@ -254,7 +263,6 @@ impl Neothesia {
 
         self.context.window.pre_present_notify();
         self.context.gpu.queue.present(frame);
-        self.context.text_renderer_factory.end_frame();
     }
 }
 

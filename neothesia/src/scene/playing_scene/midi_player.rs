@@ -143,6 +143,8 @@ impl MidiPlayer {
 
     pub fn set_time(&mut self, time: Duration) {
         self.playback.set_time(time);
+        // Notes from the previous position would block the song forever
+        self.play_along.clear();
 
         // Discard all of the events till that point
         let events = self.playback.update(Duration::ZERO);
@@ -328,8 +330,9 @@ impl PlayAlong {
 
         for (note_id, _) in expired {
             self.stats.wrong_notes += 1;
-            // Tapping the right key too early, or once too many, is not worth a scolding
-            if self.last_file_note != Some(note_id) {
+            // Tapping the right key too early, or once too many, is not worth a scolding,
+            // and neither is trying the keys out before the first note.
+            if self.last_file_note.is_some_and(|last| last != note_id) {
                 self.feedback.push(Feedback::Miss(note_id));
             }
         }
@@ -479,5 +482,13 @@ mod tests {
         play.press_key(MidiEventSource::User, 67, true);
         expire(&mut play);
         assert_eq!(play.take_feedback(), [Feedback::Miss(67)]);
+    }
+
+    #[test]
+    fn trying_keys_out_before_the_song_is_not_a_miss() {
+        let mut play = play_along();
+        play.press_key(MidiEventSource::User, 67, true);
+        expire(&mut play);
+        assert_eq!(play.take_feedback(), []);
     }
 }

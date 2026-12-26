@@ -1,5 +1,7 @@
 use std::{future::Future, pin::Pin, task::Waker};
 
+pub mod keep_awake;
+
 pub use neothesia_core::utils::*;
 
 pub type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send + 'static>>;

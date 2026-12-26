@@ -220,6 +220,13 @@ impl Party {
         self.results_for.is_some_and(|t| t > RESULTS_TIME)
     }
 
+    /// The song goes on, for example it got rewound from the results screen
+    pub fn resume_after_results(&mut self) {
+        if self.results_for.take().is_some() {
+            self.score = Score::new();
+        }
+    }
+
     pub fn is_showing_results(&self) -> bool {
         self.results_for.is_some()
     }
@@ -367,12 +374,22 @@ impl Party {
             }
         };
 
-        let points = locals::party::points(self.score.points);
-        label(ui, w - 290.0, 82.0, 28.0, [255, 221, 87], points);
+        // The results have it all
+        if !self.is_showing_results() {
+            let points = locals::party::points(self.score.points);
+            label(ui, w - 290.0, 82.0, 28.0, [255, 221, 87], points);
+        }
 
-        if self.score.combo >= 3 {
+        if self.score.combo >= 3 && !self.is_showing_results() {
             let text = locals::party::combo(self.score.combo, self.score.multiplier());
-            label(ui, w - 290.0, 118.0, 24.0 * pop, [120, 240, 255], text);
+            label(
+                ui,
+                w - 290.0,
+                118.0,
+                (24.0 * pop / 2.0).round() * 2.0,
+                [120, 240, 255],
+                text,
+            );
         }
 
         if !self.is_showing_results() {
@@ -398,7 +415,7 @@ impl Party {
             for (offset, [r, g, b]) in [(2.0, [10, 6, 30]), (0.0, [255, 232, 120])] {
                 nuon::label()
                     .text(format!("+{}", popup.points))
-                    .font_size(30.0 * pop)
+                    .font_size((30.0 * pop / 3.0).round() * 3.0)
                     .pos(popup.x - 60.0 + offset, floor - rise + offset)
                     .size(120.0, 44.0)
                     .color([r, g, b, (alpha * 255.0) as u8])

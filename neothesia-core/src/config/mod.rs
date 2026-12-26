@@ -297,7 +297,8 @@ impl Config {
     }
 
     pub fn set_speed_multiplier(&mut self, speed_multiplier: f32) {
-        self.playback.speed_multiplier = speed_multiplier.max(0.0);
+        // Steps of 10%, without float errors piling up. At 0% the song would never move
+        self.playback.speed_multiplier = ((speed_multiplier * 10.0).round() / 10.0).max(0.1);
     }
 
     pub fn pc_keyboard_octave(&self) -> u8 {
@@ -375,5 +376,18 @@ mod tests {
     fn test_edge_cases() {
         assert_eq!(map_velocity(1, 1, 1), 1);
         assert_eq!(map_velocity(1, 50, 50), map_velocity(127, 50, 50));
+    }
+
+    #[test]
+    fn speed_multiplier_goes_in_exact_steps() {
+        let mut config = Config::new();
+        config.set_speed_multiplier(1.0);
+        for _ in 0..3 {
+            config.set_speed_multiplier(config.speed_multiplier() - 0.1);
+        }
+        assert_eq!(config.speed_multiplier(), 0.7);
+
+        config.set_speed_multiplier(0.0);
+        assert_eq!(config.speed_multiplier(), 0.1);
     }
 }

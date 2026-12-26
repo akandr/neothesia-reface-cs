@@ -9,6 +9,7 @@ use winit::{
 };
 
 use self::top_bar::TopBar;
+use crate::{input_manager::InputChange, locals, utils::keep_awake::KeepAwake};
 
 use super::{NuonRenderer, Scene};
 use crate::{
@@ -61,6 +62,10 @@ pub struct PlayingScene {
     deduced_chord_name: String,
 
     top_bar: TopBar,
+
+    since_input_check: Duration,
+    since_last_note: Duration,
+    keep_awake: Option<KeepAwake>,
 }
 
 impl PlayingScene {
@@ -151,6 +156,10 @@ impl PlayingScene {
             deduced_chord_name: String::new(),
 
             top_bar: TopBar::new(),
+
+            since_input_check: Duration::ZERO,
+            since_last_note: Duration::ZERO,
+            keep_awake: None,
         }
     }
 
@@ -180,11 +189,67 @@ impl PlayingScene {
         }
     }
 
+    fn update_keep_awake(&mut self, delta: Duration) {
+        self.since_last_note += delta;
+
+        // An abandoned song should not keep the display on forever
+        let is_active = self.since_last_note < Duration::from_secs(3 * 60);
+        if !is_active {
+            self.keep_awake = None;
+        } else if self.keep_awake.is_none() {
+            self.keep_awake = Some(KeepAwake::new());
+        }
+    }
+
+    fn update_input_connection(&mut self, ctx: &mut Context, delta: Duration) {
+        self.since_input_check += delta;
+        if self.since_input_check < Duration::from_secs(1) {
+            return;
+        }
+        self.since_input_check = Duration::ZERO;
+
+        match ctx.input_manager.refresh_connection() {
+            Some(InputChange::Lost) => {
+                // Their note offs are never going to come
+                self.keyboard.release_user_notes();
+                self.toast_manager.hint(locals::playing::input_lost());
+            }
+            Some(InputChange::Restored) => {
+                self.toast_manager.hint(locals::playing::input_restored());
+            }
+            None => {}
+        }
+    }
+
+    /// Mini keyboards have an octave switch, which is easy to move by accident
+    fn check_octave(&mut self, message: &MidiMessage) {
+        let MidiMessage::NoteOn { key, .. } = message else {
+            return;
+        };
+        let key = key.as_int();
+        let is_outside = !self.keyboard.range().contains(key);
+        let mut required = self.player.play_along().required_keys().peekable();
+        let is_shifted = required.peek().is_some()
+            && required.all(|required| required != key && required % 12 == key % 12);
+
+        if is_outside || is_shifted {
+            self.toast_manager.hint(locals::playing::check_octave());
+        }
+    }
+
     fn update_party(&mut self, ctx: &Context, delta: Duration) {
-        let feedback = self.player.play_along_mut().take_feedback();
+        let mut feedback = self.player.play_along_mut().take_feedback();
         let Some(party) = &mut self.party else {
             return;
         };
+
+        if self.player.is_paused() {
+            // Free to try things out
+            feedback.clear();
+        }
+        if !self.player.is_finished() {
+            party.resume_after_results();
+        }
 
         let layout = self.keyboard.layout();
         let key_info = |note: u8| {
@@ -254,7 +319,7 @@ impl PlayingScene {
         }
 
         if self.player.play_along().are_required_keys_pressed() {
-            let delta = (delta / 10) * (ctx.config.speed_multiplier() * 10.0) as u32;
+            let delta = delta.mul_f32(ctx.config.speed_multiplier());
             let midi_events = self.player.update(delta);
             self.keyboard.file_midi_events(&ctx.config, &midi_events);
         }
@@ -283,8 +348,9 @@ impl Scene for PlayingScene {
         self.quad_renderer_bg.clear();
         self.quad_renderer_fg.clear();
 
+        self.update_keep_awake(delta);
+        self.update_input_connection(ctx, delta);
         self.rewind_controller.update(&mut self.player, ctx, delta);
-        self.toast_manager.update(&mut self.text_renderer);
 
         let time = self.update_midi_player(ctx, delta);
         self.waterfall.update(time);
@@ -312,6 +378,8 @@ impl Scene for PlayingScene {
 
         TopBar::update(self, ctx);
         self.update_party(ctx, delta);
+        self.toast_manager
+            .update(&mut self.nuon, ctx.window_state.logical_size.width);
 
         if ctx.config.chord_identifier() {
             nuon::label()
@@ -411,6 +479,8 @@ impl Scene for PlayingScene {
     }
 
     fn midi_event(&mut self, _ctx: &mut Context, channel: u8, message: &MidiMessage) {
+        self.since_last_note = Duration::ZERO;
+        self.check_octave(message);
         self.player.user_midi_event(channel, message);
         self.keyboard.user_midi_event(message);
     }

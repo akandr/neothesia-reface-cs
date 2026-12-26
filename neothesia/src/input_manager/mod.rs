@@ -7,6 +7,14 @@ pub struct InputManager {
     input: midi_io::MidiInputManager,
     tx: EventLoopProxy<NeothesiaEvent>,
     current_connection: Option<(midi_io::MidiInputPort, midi_io::MidiInputConnection)>,
+    /// Port that got unplugged while in use
+    lost_port: Option<midi_io::MidiInputPort>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InputChange {
+    Lost,
+    Restored,
 }
 
 impl InputManager {
@@ -16,7 +24,29 @@ impl InputManager {
             input,
             tx,
             current_connection: None,
+            lost_port: None,
         }
+    }
+
+    /// Notices when the keyboard gets unplugged, and connects to it again once it is back.
+    /// Lists all of the ports, so there is no need to call it on every frame.
+    pub fn refresh_connection(&mut self) -> Option<InputChange> {
+        if let Some((port, _)) = self.current_connection.as_ref() {
+            if self.inputs().contains(port) {
+                return None;
+            }
+            self.lost_port = self.current_connection.take().map(|(port, _)| port);
+            return Some(InputChange::Lost);
+        }
+
+        let port = self.lost_port.clone()?;
+        if !self.inputs().contains(&port) {
+            return None;
+        }
+        self.connect_input(port);
+        self.current_connection
+            .is_some()
+            .then_some(InputChange::Restored)
     }
 
     pub fn inputs(&self) -> Vec<midi_io::MidiInputPort> {
@@ -34,9 +64,13 @@ impl InputManager {
 
         // Close the connection first, as Windows does not like it when we hold 2 connections
         self.current_connection = None;
+        self.lost_port = None;
 
         self.current_connection = midi_io::MidiInputManager::connect_input(port, move |message| {
-            let event = LiveEvent::parse(message).unwrap();
+            let Ok(event) = LiveEvent::parse(message) else {
+                log::warn!("Ignoring malformed MIDI message: {message:02x?}");
+                return;
+            };
 
             if let LiveEvent::Midi { channel, message } = event {
                 match message {

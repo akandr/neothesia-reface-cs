@@ -535,6 +535,27 @@ pub mod settings {
 pub mod playing {
     use super::LOCAL;
 
+    pub fn input_lost() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Klawiatura odłączona".into(),
+            _ => "Keyboard disconnected".into(),
+        }
+    }
+
+    pub fn input_restored() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Klawiatura podłączona".into(),
+            _ => "Keyboard connected".into(),
+        }
+    }
+
+    pub fn check_octave() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Inna oktawa! Sprawdź suwak OCTAVE".into(),
+            _ => "Different octave! Check the octave switch".into(),
+        }
+    }
+
     pub fn speed(speed: f32) -> String {
         match LOCAL.as_str() {
             "pl" => format!("Prędkość: {speed}"),
