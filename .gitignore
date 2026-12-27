@@ -8,3 +8,4 @@ node_modules
 # nix build output path
 /result
 __pycache__
+/songs/bangery/zrodla

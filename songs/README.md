@@ -4,6 +4,10 @@ Everything fits between MIDI notes 48 and 84, mostly on white keys. Folder and s
 
 - `koledy` (carols): seven warm-up songs and nine carols. The tunes are traditional, the arrangements were made
   for this fork. `koledy/generuj.py` writes the files.
+- `bangery`: 52 tunes from games, the Atari, the Amiga, demos, films, campfire songs and Kult, 26 of them also
+  in an easy version. Only the lead is left for the player, the rest goes to the band. This music belongs to
+  its authors and is not covered by the licence of this repository. `bangery/aranz.py` writes the files from the
+  originals in `bangery/zrodla`, which are not included.
 - `zespol.py` (band): makes the backing band out of the chords and writes the MIDI files.
 
 ## What the app reads from a file
