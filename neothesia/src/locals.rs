@@ -708,6 +708,13 @@ pub mod playing {
         }
     }
 
+    pub fn no_sound() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Komputer nie może teraz grać dźwięku".into(),
+            _ => "The computer cannot play sound right now".into(),
+        }
+    }
+
     pub fn duet_hint() -> String {
         match LOCAL.as_str() {
             "pl" => "Niebieski gra po lewej, pomarańczowy po prawej".into(),

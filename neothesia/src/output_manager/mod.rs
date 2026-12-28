@@ -82,6 +82,8 @@ pub struct OutputManager {
     midi_backend: Option<MidiBackend>,
 
     output_connection: (OutputDescriptor, OutputConnection),
+    /// The synthesizer was asked for, but the system did not let the sound out
+    is_silenced: bool,
 }
 
 impl Default for OutputManager {
@@ -113,6 +115,7 @@ impl OutputManager {
             midi_backend,
 
             output_connection: (OutputDescriptor::DummyOutput, OutputConnection::DummyOutput),
+            is_silenced: false,
         }
     }
 
@@ -135,20 +138,17 @@ impl OutputManager {
         if desc != self.output_connection.0 {
             match desc {
                 OutputDescriptor::Synth(ref font) => {
-                    if let Some(ref mut synth) = self.synth_backend {
-                        if let Some(font) = font.clone() {
-                            self.output_connection = (
-                                desc,
-                                OutputConnection::Synth(synth.new_output_connection(&font)),
-                            );
-                        } else if let Some(path) = crate::utils::resources::default_sf2()
-                            && path.exists()
-                        {
-                            self.output_connection = (
-                                desc,
-                                OutputConnection::Synth(synth.new_output_connection(&path)),
-                            );
+                    let default = || crate::utils::resources::default_sf2().filter(|p| p.exists());
+                    let font = font.clone().or_else(default);
+                    if let (Some(synth), Some(font)) = (&mut self.synth_backend, font) {
+                        // Tried again the next time, the connection stays as it was
+                        match synth.new_output_connection(&font) {
+                            Ok(synth) => {
+                                self.output_connection = (desc, OutputConnection::Synth(synth));
+                            }
+                            Err(err) => log::error!("Failed to start the sound: {err}"),
                         }
+                        self.is_silenced = !self.output_connection.0.is_synth();
                     }
                 }
                 OutputDescriptor::MidiOut(ref info) => {
@@ -161,6 +161,10 @@ impl OutputManager {
                 }
             }
         }
+    }
+
+    pub fn is_silenced(&self) -> bool {
+        self.is_silenced
     }
 
     pub fn connection(&self) -> &OutputConnection {

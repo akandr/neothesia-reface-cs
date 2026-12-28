@@ -169,7 +169,9 @@ impl PlayingScene {
 
         let sounds = SongSounds::new(ctx, &song.file);
         let mut toast_manager = ToastManager::default();
-        if split.is_some() {
+        if ctx.output_manager.is_silenced() {
+            toast_manager.hint(locals::playing::no_sound());
+        } else if split.is_some() {
             toast_manager.hint(locals::playing::duet_hint());
         } else if let Some(name) = sounds.name() {
             toast_manager.hint(locals::playing::sound(&name));

@@ -24,6 +24,7 @@ What was added:
 - When the right note is played an octave away, or outside of the 37 keys, the app says to check the octave
   switch.
 - The display does not go to sleep in the middle of a song (macOS).
+- If the system does not let the sound out, the app says so and goes on without the band.
 
 ### One hand or both
 

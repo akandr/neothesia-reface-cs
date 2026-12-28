@@ -44,7 +44,7 @@ impl SynthBackend {
         &self,
         rx: Receiver<SynthEvent>,
         path: &Path,
-    ) -> cpal::Stream {
+    ) -> Result<cpal::Stream, Box<dyn Error>> {
         #[cfg(feature = "fluid-synth")]
         let mut next_value = fluidsynth_adapter(self, rx, path);
 
@@ -59,34 +59,35 @@ impl SynthBackend {
 
         let channels = self.stream_config.channels as usize;
 
-        let stream = self
-            .device
-            .build_output_stream(
-                self.stream_config,
-                move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
-                    for frame in output.chunks_mut(channels) {
-                        let (l, r) = next_value();
+        let stream = self.device.build_output_stream(
+            self.stream_config,
+            move |output: &mut [T], _: &cpal::OutputCallbackInfo| {
+                for frame in output.chunks_mut(channels) {
+                    let (l, r) = next_value();
 
-                        let l = T::from_sample(l);
-                        let r = T::from_sample(r);
+                    let l = T::from_sample(l);
+                    let r = T::from_sample(r);
 
-                        let channels = [l, r];
+                    let channels = [l, r];
 
-                        for (id, sample) in frame.iter_mut().enumerate() {
-                            *sample = channels[id % 2];
-                        }
+                    for (id, sample) in frame.iter_mut().enumerate() {
+                        *sample = channels[id % 2];
                     }
-                },
-                err_fn,
-                None,
-            )
-            .unwrap();
-        stream.play().unwrap();
+                }
+            },
+            err_fn,
+            None,
+        )?;
+        stream.play()?;
 
-        stream
+        Ok(stream)
     }
 
-    pub fn new_output_connection(&mut self, path: &Path) -> SynthOutputConnection {
+    /// Fails when the system does not let the sound out
+    pub fn new_output_connection(
+        &mut self,
+        path: &Path,
+    ) -> Result<SynthOutputConnection, Box<dyn Error>> {
         let (tx, rx) = std::sync::mpsc::channel::<SynthEvent>();
 
         #[cfg(not(feature = "fluid-synth"))]
@@ -115,12 +116,12 @@ impl SynthBackend {
             cpal::SampleFormat::F32 => self.run::<f32>(rx, path),
             cpal::SampleFormat::F64 => self.run::<f64>(rx, path),
             sample_format => unimplemented!("Unsupported sample format '{sample_format}'"),
-        };
+        }?;
 
-        SynthOutputConnection {
+        Ok(SynthOutputConnection {
             _stream: Rc::new(stream),
             tx,
-        }
+        })
     }
 
     pub fn get_outputs(&self) -> Vec<OutputDescriptor> {
