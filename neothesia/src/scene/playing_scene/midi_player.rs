@@ -582,6 +582,12 @@ impl PlayAlong {
     pub fn are_required_keys_pressed(&self) -> bool {
         self.required_notes.is_empty()
     }
+
+    /// The song waits for this note, but in another octave
+    pub fn is_octave_off(&self, key: u8) -> bool {
+        let mut required = self.required_notes.keys();
+        !self.required_notes.contains_key(&key) && required.any(|r| r % 12 == key % 12)
+    }
 }
 
 #[cfg(test)]
@@ -665,6 +671,24 @@ mod tests {
         play.press_key(MidiEventSource::File, 62, true);
         play.press_key(MidiEventSource::User, 62, true);
         assert_eq!(play.take_feedback(), [Feedback::Hit(60), Feedback::Hit(62)]);
+    }
+
+    #[test]
+    fn octave_is_off_only_for_the_awaited_note_played_elsewhere() {
+        let mut play = play_along();
+        assert!(!play.is_octave_off(48));
+
+        // Both hands
+        play.file_press_key(64, true);
+        play.file_press_key(48, true);
+        assert!(play.is_octave_off(60));
+        assert!(play.is_octave_off(76));
+        assert!(!play.is_octave_off(48));
+        assert!(!play.is_octave_off(64));
+        assert!(!play.is_octave_off(62));
+
+        play.user_press_key(48, true);
+        assert!(!play.is_octave_off(60));
     }
 
     #[test]

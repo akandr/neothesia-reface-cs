@@ -90,7 +90,10 @@ impl super::MenuScene {
                                         config,
                                     ) {
                                         TrackCardEvent::PlayerConfig(player) => {
-                                            song.config.tracks[track.track_id].player = player;
+                                            let config = &mut song.config.tracks[track.track_id];
+                                            config.player = player;
+                                            // Nobody can play what they do not see
+                                            config.visible |= player == PlayerConfig::Human;
                                         }
                                         TrackCardEvent::SetVisible(visible) => {
                                             song.config.tracks[track.track_id].visible = visible;

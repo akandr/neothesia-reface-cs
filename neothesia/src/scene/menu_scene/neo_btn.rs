@@ -6,6 +6,7 @@ pub struct NeoBtn {
     icon: String,
     tooltip: String,
     is_on: bool,
+    font_size: f32,
 }
 
 impl NeoBtn {
@@ -18,6 +19,7 @@ impl NeoBtn {
             icon: Default::default(),
             tooltip: Default::default(),
             is_on: false,
+            font_size: 30.0,
         }
     }
 
@@ -49,6 +51,11 @@ impl NeoBtn {
 
     pub fn color(mut self, color: impl Into<nuon::Color>) -> Self {
         self.color = color.into();
+        self
+    }
+
+    pub fn font_size(mut self, font_size: f32) -> Self {
+        self.font_size = font_size;
         self
     }
 
@@ -107,7 +114,7 @@ impl NeoBtn {
 
         let label = nuon::label()
             .size(self.size.width, self.size.height)
-            .font_size(30.0)
+            .font_size(self.font_size)
             .color(self.color);
         if self.icon.is_empty() {
             label.text(&self.label).build(ui);

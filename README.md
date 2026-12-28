@@ -25,6 +25,12 @@ What was added:
   switch.
 - The display does not go to sleep in the middle of a song (macOS).
 
+### One hand or both
+
+Only the notes for the player fall and light up the keys. The song waits for each of them. The other parts are
+heard, not shown. Some songs, the carols among them, have a left hand. The computer plays it, until Both Hands
+is switched on in the menu. Then it falls in its own colour and the song waits for it as well.
+
 ### Sounds of the reface CS
 
 The reface CS has no preset memory, but its whole panel can be set over MIDI. A song can name a sound. The app

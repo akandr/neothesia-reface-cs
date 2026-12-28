@@ -46,6 +46,43 @@ impl SongConfig {
     }
 }
 
+impl SongConfig {
+    fn play_along(&mut self, tracks: &[MidiTrack]) {
+        let average_pitch =
+            |t: &&MidiTrack| t.notes.iter().map(|n| n.note as usize).sum::<usize>() / t.notes.len();
+        let melody = tracks
+            .iter()
+            .filter(|t| !t.notes.is_empty() && !t.has_drums && band_tier(t).is_none())
+            .max_by_key(average_pitch)
+            .map(|t| t.track_id);
+
+        if let Some(id) = melody {
+            self.tracks[id].player = PlayerConfig::Human;
+            // What falls is what has to be played, the rest is only heard
+            for track in self.tracks.iter_mut() {
+                track.visible &= track.track_id == id;
+            }
+        }
+    }
+
+    fn both_hands(&mut self, tracks: &[MidiTrack]) {
+        let has_player = self.tracks.iter().any(|t| t.player == PlayerConfig::Human);
+        let other: Vec<usize> = self
+            .tracks
+            .iter()
+            .filter(|t| t.player == PlayerConfig::Auto && t.band.is_none())
+            .map(|t| t.track_id)
+            .filter(|id| !tracks[*id].notes.is_empty() && !tracks[*id].has_drums)
+            .collect();
+
+        // More parts than that are a band, not a hand
+        if let ([id], true) = (&other[..], has_player) {
+            self.tracks[*id].player = PlayerConfig::Human;
+            self.tracks[*id].visible = true;
+        }
+    }
+}
+
 /// Tracks of the band are named "band:<tier> <name>"
 fn band_tier(track: &MidiTrack) -> Option<u8> {
     let tier = track.name.as_deref()?.strip_prefix("band:")?;
@@ -67,21 +104,14 @@ impl Song {
     /// Same as `new`, but the melody is already assigned to the player
     pub fn new_play_along(file: midi_file::MidiFile) -> Self {
         let mut song = Self::new(file);
+        song.config.play_along(&song.file.tracks);
+        song
+    }
 
-        let average_pitch =
-            |t: &&MidiTrack| t.notes.iter().map(|n| n.note as usize).sum::<usize>() / t.notes.len();
-        let melody = song
-            .file
-            .tracks
-            .iter()
-            .filter(|t| !t.notes.is_empty() && !t.has_drums && band_tier(t).is_none())
-            .max_by_key(average_pitch)
-            .map(|t| t.track_id);
-
-        if let Some(id) = melody {
-            song.config.tracks[id].player = PlayerConfig::Human;
-        }
-
+    /// The other hand is left to the player as well, if the song has one
+    pub fn both_hands(&self) -> Self {
+        let mut song = self.clone();
+        song.config.both_hands(&song.file.tracks);
         song
     }
 
@@ -293,6 +323,47 @@ mod tests {
                 track_color_id: 0,
             })
             .collect()
+    }
+
+    fn tracks(list: &[(&str, u8)]) -> Vec<MidiTrack> {
+        list.iter()
+            .enumerate()
+            .map(|(id, (name, note))| MidiTrack {
+                name: Some(name.to_string()),
+                ..new_track(id, id, notes(&[(0, 400, *note)]))
+            })
+            .collect()
+    }
+
+    fn roles(config: &SongConfig) -> Vec<(PlayerConfig, bool)> {
+        let tracks = config.tracks.iter();
+        tracks.map(|t| (t.player, t.visible)).collect()
+    }
+
+    #[test]
+    fn only_the_melody_falls_until_both_hands_are_asked_for() {
+        use PlayerConfig::{Auto, Human};
+        let play_along = |tracks: &[MidiTrack]| {
+            let mut config = SongConfig::new(tracks);
+            config.play_along(tracks);
+            let mut both = config.clone();
+            both.both_hands(tracks);
+            (roles(&config), roles(&both))
+        };
+
+        let carol = tracks(&[("Right", 72), ("Left", 48), ("band:0 Bass", 36)]);
+        let (one_hand, both_hands) = play_along(&carol);
+        assert_eq!(one_hand, [(Human, true), (Auto, false), (Auto, false)]);
+        assert_eq!(both_hands, [(Human, true), (Human, true), (Auto, false)]);
+
+        let lead_only = tracks(&[("Lead", 72), ("band:0 Bass", 36)]);
+        let (one_hand, both_hands) = play_along(&lead_only);
+        assert_eq!(one_hand, both_hands);
+
+        let orchestra = tracks(&[("Flute", 80), ("Viola", 60), ("Cello", 40)]);
+        let (one_hand, both_hands) = play_along(&orchestra);
+        assert_eq!(one_hand, [(Human, true), (Auto, false), (Auto, false)]);
+        assert_eq!(one_hand, both_hands);
     }
 
     #[test]

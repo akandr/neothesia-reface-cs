@@ -206,6 +206,13 @@ pub mod menu {
         }
     }
 
+    pub fn both_hands() -> String {
+        match LOCAL.as_str() {
+            "pl" => "Obie ręce".into(),
+            _ => "Both Hands".into(),
+        }
+    }
+
     pub fn boss() -> String {
         match LOCAL.as_str() {
             "pl" => "Boss".into(),

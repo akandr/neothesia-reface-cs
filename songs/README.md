@@ -27,6 +27,8 @@ Track names:
 
 - `band:<0-2> <name>`: a track of the band. It is heard but not shown. 0 plays always, 1 and 2 only when the
   playing goes well.
+- Of the other tracks the highest one is the melody for the player. If there is exactly one more, it is the
+  left hand, played by the computer or, with Both Hands on, by the player.
 
 Instrument name `reface-cs:<id>`: the sound to set on the reface CS, one of those in `neothesia/src/reface_cs.rs`.
 Ids with `sm-` are sounds from Yamaha Soundmondo. A song without it, or with an id the app does not know, gets

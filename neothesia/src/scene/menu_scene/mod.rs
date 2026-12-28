@@ -251,25 +251,27 @@ impl MenuScene {
 
                         nuon::translate().y(h + gap).add_to_current(ui);
 
-                        if neo_btn()
-                            .size(half_w, h)
-                            .label(locals::menu::duet())
-                            .on(ctx.mode.duet)
-                            .build(ui)
-                        {
-                            ctx.mode.duet = !ctx.mode.duet;
+                        let modes = [
+                            (locals::menu::both_hands(), &mut ctx.mode.both_hands),
+                            (locals::menu::duet(), &mut ctx.mode.duet),
+                            (locals::menu::boss(), &mut ctx.mode.boss),
+                        ];
+                        let mode_w = (w - gap * 2.0) / modes.len() as f32;
+                        for (i, (label, is_on)) in modes.into_iter().enumerate() {
+                            nuon::translate()
+                                .x((mode_w + gap) * i as f32)
+                                .build(ui, |ui| {
+                                    if neo_btn()
+                                        .size(mode_w, h)
+                                        .font_size(22.0)
+                                        .label(label)
+                                        .on(*is_on)
+                                        .build(ui)
+                                    {
+                                        *is_on = !*is_on;
+                                    }
+                                });
                         }
-
-                        nuon::translate().x(half_w + gap).build(ui, |ui| {
-                            if neo_btn()
-                                .size(half_w, h)
-                                .label(locals::menu::boss())
-                                .on(ctx.mode.boss)
-                                .build(ui)
-                            {
-                                ctx.mode.boss = !ctx.mode.boss;
-                            }
-                        });
 
                         nuon::translate().y(h + gap).add_to_current(ui);
 

@@ -95,7 +95,10 @@ impl PlayingScene {
             .then(|| original_song.duet(first_key, last_key))
             .flatten();
         let split = duet.as_ref().and_then(|_| duet_split(first_key, last_key));
-        let song = duet.unwrap_or_else(|| original_song.clone());
+        let song = duet.unwrap_or_else(|| match ctx.mode.both_hands {
+            true => original_song.both_hands(),
+            false => original_song.clone(),
+        });
 
         let keyboard = Keyboard::new(ctx, song.config.clone());
 
@@ -467,10 +470,7 @@ impl PlayingScene {
             .party
             .as_ref()
             .is_some_and(|p| p.duet_split().is_some());
-        let mut required = self.player.play_along().required_keys().peekable();
-        let is_shifted = !is_duet
-            && required.peek().is_some()
-            && required.all(|required| required != key && required % 12 == key % 12);
+        let is_shifted = !is_duet && self.player.play_along().is_octave_off(key);
 
         if is_outside || is_shifted {
             self.toast_manager.hint(locals::playing::check_octave());

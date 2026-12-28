@@ -14,6 +14,8 @@ use winit::window::Window;
 #[derive(Debug, Default, Clone, Copy)]
 pub struct GameMode {
     pub duet: bool,
+    /// The left hand is not played by the computer
+    pub both_hands: bool,
     pub boss: bool,
     /// Start with the difficult parts, only once
     pub practice: bool,
