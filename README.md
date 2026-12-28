@@ -28,9 +28,11 @@ What was added:
 
 ### One hand or both
 
-Only the notes for the player fall and light up the keys. The song waits for each of them. The other parts are
-heard, not shown. Some songs, the carols among them, have a left hand. The computer plays it, until Both Hands
-is switched on in the menu. Then it falls in its own colour and the song waits for it as well.
+Only the notes for the player fall and light up the keys. The other parts are heard, not shown. The song waits
+for every note of the player, but not at once: it goes on for up to 0.15 s, or half of a shorter note, so that
+playing a little late does not stop the band. Some songs, the carols among them, have a left hand. The
+computer plays it, until Both Hands is switched on in the menu. Then it falls in its own colour and the song
+waits for it as well.
 
 ### Sounds of the reface CS
 

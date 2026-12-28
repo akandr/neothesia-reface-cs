@@ -7,6 +7,7 @@ use crate::{
     output_manager::OutputConnection,
     song::{PlayerConfig, Song},
 };
+use midi_file::MidiEvent;
 use neothesia_core::piano_layout;
 use std::{
     collections::{HashMap, HashSet},
@@ -158,6 +159,11 @@ impl MidiPlayer {
         self.band.waiting_for = Duration::ZERO;
         self.release_held_back();
 
+        let lead_in = *self.playback.leed_in();
+        let time = match self.playback.is_paused() {
+            true => self.playback.time(),
+            false => self.playback.time() + delta,
+        };
         let events = self.playback.update(delta);
         let mut messages = Vec::new();
 
@@ -179,8 +185,8 @@ impl MidiPlayer {
                 }
                 PlayerConfig::Human => {
                     if event.timestamp >= self.play_from {
-                        self.play_along
-                            .midi_event(MidiEventSource::File, &event.message);
+                        let wait_from = event.timestamp + lead_in + patience(&self.song, event);
+                        self.play_along.file_midi_event(&event.message, wait_from);
                     }
 
                     // In Human mode note events from the file are targets for the player,
@@ -194,7 +200,7 @@ impl MidiPlayer {
             }
         });
 
-        if self.play_along.are_required_keys_pressed() {
+        if !self.play_along.is_waiting(time) {
             for (channel, message) in messages {
                 // TODO: Send to multiple outputs
                 self.output.midi_event(channel, message);
@@ -356,6 +362,25 @@ impl MidiPlayer {
     pub fn is_paused(&self) -> bool {
         self.playback.is_paused()
     }
+
+    /// The song stands still until the player finds the key
+    pub fn is_waiting(&self) -> bool {
+        self.play_along.is_waiting(self.playback.time())
+    }
+}
+
+/// How long the song goes on after a note is due. Playing with a band is never exact,
+/// and stopping for every late note makes the tempo jump.
+fn patience(song: &Song, event: &MidiEvent) -> Duration {
+    const PATIENCE: Duration = Duration::from_millis(150);
+
+    let MidiMessage::NoteOn { key, .. } = event.message else {
+        return Duration::ZERO;
+    };
+    let mut notes = song.file.tracks[event.track_id].notes.iter();
+    let note = notes.find(|n| n.start == event.timestamp && n.note == key.as_int());
+    // A short note is still there to be seen when the song stops
+    note.map_or(PATIENCE, |note| PATIENCE.min(note.duration / 2))
 }
 
 impl MidiPlayer {
@@ -376,8 +401,10 @@ impl MidiPlayer {
     }
 }
 
+#[derive(Clone, Copy)]
 pub enum MidiEventSource {
-    File,
+    /// With the time of the song at which it stops to wait for the note
+    File(Duration),
     User,
 }
 
@@ -441,11 +468,18 @@ struct NotePress {
 }
 
 #[derive(Debug)]
+struct RequiredNote {
+    timestamp: Instant,
+    /// Time of the song at which it stops to wait for this note
+    wait_from: Duration,
+}
+
+#[derive(Debug)]
 pub struct PlayAlong {
     user_keyboard_range: piano_layout::KeyboardRange,
 
     /// Notes required to proggres further in the song
-    required_notes: HashMap<NoteId, NotePress>,
+    required_notes: HashMap<NoteId, RequiredNote>,
     /// List of user key press events that happened in last 500ms,
     /// used for play along leeway logic
     user_pressed_recently: HashMap<NoteId, NotePress>,
@@ -522,7 +556,7 @@ impl PlayAlong {
         }
     }
 
-    fn file_press_key(&mut self, note_id: u8, active: bool) {
+    fn file_press_key(&mut self, note_id: u8, active: bool, wait_from: Duration) {
         let timestamp = Instant::now();
         if active {
             self.last_file_note = Some(note_id);
@@ -541,7 +575,11 @@ impl PlayAlong {
                     return;
                 }
 
-                self.required_notes.insert(note_id, NotePress { timestamp });
+                // The same key again does not buy more time
+                self.required_notes.entry(note_id).or_insert(RequiredNote {
+                    timestamp,
+                    wait_from,
+                });
             }
 
             self.in_proggres_file_notes.insert(note_id);
@@ -557,7 +595,7 @@ impl PlayAlong {
 
         match src {
             MidiEventSource::User => self.user_press_key(note_id, active),
-            MidiEventSource::File => self.file_press_key(note_id, active),
+            MidiEventSource::File(wait_from) => self.file_press_key(note_id, active, wait_from),
         }
     }
 
@@ -567,6 +605,11 @@ impl PlayAlong {
             MidiMessage::NoteOff { key, .. } => self.press_key(source, key.as_int(), false),
             _ => {}
         }
+    }
+
+    /// A note of the song for the player, `wait_from` is when the song stops to wait for it
+    pub fn file_midi_event(&mut self, message: &MidiMessage, wait_from: Duration) {
+        self.midi_event(MidiEventSource::File(wait_from), message);
     }
 
     pub fn clear(&mut self) {
@@ -581,6 +624,12 @@ impl PlayAlong {
 
     pub fn are_required_keys_pressed(&self) -> bool {
         self.required_notes.is_empty()
+    }
+
+    /// `time` is the time of the song
+    pub fn is_waiting(&self, time: Duration) -> bool {
+        let mut required = self.required_notes.values();
+        required.any(|note| time >= note.wait_from)
     }
 
     /// The song waits for this note, but in another octave
@@ -666,9 +715,9 @@ mod tests {
     fn hits_early_and_late() {
         let mut play = play_along();
         play.press_key(MidiEventSource::User, 60, true);
-        play.press_key(MidiEventSource::File, 60, true);
-        play.press_key(MidiEventSource::File, 60, false);
-        play.press_key(MidiEventSource::File, 62, true);
+        play.press_key(MidiEventSource::File(Duration::ZERO), 60, true);
+        play.press_key(MidiEventSource::File(Duration::ZERO), 60, false);
+        play.press_key(MidiEventSource::File(Duration::ZERO), 62, true);
         play.press_key(MidiEventSource::User, 62, true);
         assert_eq!(play.take_feedback(), [Feedback::Hit(60), Feedback::Hit(62)]);
     }
@@ -679,8 +728,8 @@ mod tests {
         assert!(!play.is_octave_off(48));
 
         // Both hands
-        play.file_press_key(64, true);
-        play.file_press_key(48, true);
+        play.file_press_key(64, true, Duration::ZERO);
+        play.file_press_key(48, true, Duration::ZERO);
         assert!(play.is_octave_off(60));
         assert!(play.is_octave_off(76));
         assert!(!play.is_octave_off(48));
@@ -692,9 +741,29 @@ mod tests {
     }
 
     #[test]
+    fn song_goes_on_for_a_moment_after_a_note_is_due() {
+        let ms = Duration::from_millis;
+        let mut play = play_along();
+        assert!(!play.is_waiting(ms(5000)));
+
+        play.file_press_key(60, true, ms(1150));
+        assert!(!play.is_waiting(ms(1100)));
+        assert!(play.is_waiting(ms(1150)));
+
+        // The same key again does not buy more time
+        play.file_press_key(60, false, ms(1150));
+        play.file_press_key(60, true, ms(1400));
+        assert!(play.is_waiting(ms(1200)));
+
+        play.user_press_key(60, true);
+        assert!(!play.is_waiting(ms(5000)));
+        assert_eq!(play.take_feedback(), [Feedback::Hit(60)]);
+    }
+
+    #[test]
     fn wrong_key_is_a_miss_right_away_when_song_waits() {
         let mut play = play_along();
-        play.press_key(MidiEventSource::File, 60, true);
+        play.press_key(MidiEventSource::File(Duration::ZERO), 60, true);
         play.press_key(MidiEventSource::User, 61, true);
         assert_eq!(play.take_feedback(), [Feedback::Miss(61)]);
         assert!(!play.are_required_keys_pressed());
@@ -703,7 +772,7 @@ mod tests {
     #[test]
     fn only_wrong_keys_are_misses_after_they_expire() {
         let mut play = play_along();
-        play.press_key(MidiEventSource::File, 60, true);
+        play.press_key(MidiEventSource::File(Duration::ZERO), 60, true);
         play.press_key(MidiEventSource::User, 60, true);
         play.take_feedback();
 

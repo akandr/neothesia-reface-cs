@@ -600,7 +600,7 @@ impl PlayingScene {
             self.keyboard.reset_notes();
         }
 
-        if self.player.play_along().are_required_keys_pressed() {
+        if !self.player.is_waiting() {
             let speed = self.practice.as_ref().map_or(1.0, Practice::speed);
             let delta = delta.mul_f32(ctx.config.speed_multiplier() * speed);
             let midi_events = self.player.update(delta);
