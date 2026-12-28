@@ -8,7 +8,7 @@ with 37 mini keys and no preset memory, and turns it into a game for kids learni
 It is not an official version of Neothesia and is not affiliated with Yamaha. For any other keyboard, use the
 original. The licence is the same, GPL-3.0.
 
-![A carol on the winter stage](assets/screenshots/stage.jpg)
+![A carol, a demo backdrop, the boss fight and the stars at the end](assets/screenshots/game.webp)
 
 ## What is different
 
