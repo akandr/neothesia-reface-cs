@@ -1,9 +1,9 @@
 use midi_file::midly::MidiMessage;
 use neothesia_core::render::{
-    Backdrop, DemoStyle, GlowRenderer, GuidelineRenderer, HeldKey, NoteLabels, QuadRenderer,
-    TextRenderer,
+    Backdrop, DemoStyle, GlowRenderer, GuidelineRenderer, HeldKey, NoteLabels, NoteList,
+    QuadRenderer, TextRenderer,
 };
-use std::time::Duration;
+use std::{ops::Range, time::Duration};
 use winit::{
     event::WindowEvent,
     keyboard::{Key, NamedKey},
@@ -50,6 +50,8 @@ mod top_bar;
 pub struct PlayingScene {
     keyboard: Keyboard,
     waterfall: WaterfallRenderer,
+    /// The waterfall shows less of them while a part is practiced
+    all_notes: NoteList,
     guidelines: GuidelineRenderer,
     text_renderer: TextRenderer,
     nuon_renderer: NuonRenderer,
@@ -138,6 +140,7 @@ impl PlayingScene {
             ctx.text_renderer_factory.new_renderer(),
         ));
 
+        let all_notes = waterfall.notes().clone();
         let notes_to_play = song
             .config
             .tracks
@@ -203,6 +206,7 @@ impl PlayingScene {
             nuon_renderer: NuonRenderer::new(ctx),
 
             waterfall,
+            all_notes,
             original_song,
             player,
             rewind_controller: RewindController::new(),
@@ -248,9 +252,23 @@ impl PlayingScene {
         self.keyboard.reset_notes();
     }
 
-    fn start_over(&mut self) {
+    /// With a part given, only its notes fall
+    fn show_notes(&mut self, ctx: &Context, part: Option<Range<Duration>>) {
+        let notes = match part {
+            Some(part) => self.all_notes.filtered(|note| part.contains(&note.start)),
+            None => self.all_notes.clone(),
+        };
+        if let Some(note_labels) = &mut self.note_labels {
+            note_labels.set_notes(&notes);
+        }
+        let layout = self.keyboard.layout().clone();
+        self.waterfall.set_note_list(notes, &ctx.config, layout);
+    }
+
+    fn start_over(&mut self, ctx: &Context) {
         self.practice = None;
-        self.player.set_play_from(Duration::ZERO);
+        self.player.set_play_range(Duration::ZERO..Duration::MAX);
+        self.show_notes(ctx, None);
         self.start_from(-self.player.leed_in().as_secs_f32());
         if let Some(party) = &mut self.party {
             party.set_practice(None);
@@ -267,13 +285,13 @@ impl PlayingScene {
         }
         self.practice = Practice::new(parts);
         if self.practice.is_some() {
-            self.start_part();
+            self.start_part(ctx);
             self.toast_manager.hint(locals::party::practice_hint());
         }
     }
 
-    fn start_part(&mut self) {
-        let Some((practice, (from, _))) = self
+    fn start_part(&mut self, ctx: &Context) {
+        let Some((practice, (from, to))) = self
             .practice
             .as_ref()
             .and_then(|practice| Some((practice, practice.part()?)))
@@ -289,8 +307,10 @@ impl PlayingScene {
             }));
         }
         let run_up = practice::RUN_UP * practice.speed();
-        self.player
-            .set_play_from(Duration::from_secs_f32((from - 0.02).max(0.0)));
+        let edge = |at: f32| Duration::from_secs_f32((at - practice::EDGE).max(0.0));
+        let part = edge(from)..edge(to);
+        self.player.set_play_range(part.clone());
+        self.show_notes(ctx, Some(part));
         self.start_from(from - run_up);
     }
 
@@ -334,9 +354,9 @@ impl PlayingScene {
         });
 
         if is_done {
-            self.start_over();
+            self.start_over(ctx);
         } else {
-            self.start_part();
+            self.start_part(ctx);
         }
     }
 
@@ -603,7 +623,13 @@ impl PlayingScene {
         if !self.player.is_waiting() {
             let speed = self.practice.as_ref().map_or(1.0, Practice::speed);
             let delta = delta.mul_f32(ctx.config.speed_multiplier() * speed);
-            let midi_events = self.player.update(delta);
+            let part = self.player.play_range().clone();
+            let mut midi_events = self.player.update(delta);
+            // Keys do not light up for notes that are not shown
+            midi_events.retain(|event| {
+                let is_on = matches!(event.message, MidiMessage::NoteOn { .. });
+                !is_on || part.contains(&event.timestamp)
+            });
             self.keyboard.file_midi_events(&ctx.config, &midi_events);
         } else {
             self.player
@@ -748,7 +774,7 @@ impl Scene for PlayingScene {
 
         let mut leave = false;
         match next_step {
-            Some(NextStep::Again) => self.start_over(),
+            Some(NextStep::Again) => self.start_over(ctx),
             Some(NextStep::Practice) => self.start_practice(ctx),
             Some(NextStep::Menu) => leave = true,
             None => {

@@ -79,7 +79,8 @@ six hats (the first one at 3).
 
 The app remembers where the player pressed a wrong key or needed more than 1.5 seconds to find the right one.
 After the song, Practice repeats up to three such parts at 50%, 70%, 85% and 100% of the speed. A clean pass
-goes faster, a bad one slower. The whole song follows at the end.
+goes faster, a bad one slower. Only the notes of the part fall, and every pass starts three seconds before its
+first note. The whole song follows at the end. Hard parts on the tile of a song starts the same practice later.
 
 ### Games
 

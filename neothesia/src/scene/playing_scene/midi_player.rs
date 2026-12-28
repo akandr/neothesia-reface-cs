@@ -11,6 +11,7 @@ use midi_file::MidiEvent;
 use neothesia_core::piano_layout;
 use std::{
     collections::{HashMap, HashSet},
+    ops::Range,
     time::{Duration, Instant},
 };
 
@@ -23,8 +24,8 @@ pub struct MidiPlayer {
     band: Band,
     /// Notes that sound together with the one that the song waits for
     held_back: Vec<(u4, MidiMessage)>,
-    /// Notes before this are only to be seen
-    play_from: Duration,
+    /// Only notes that start in this part of the song are for the player
+    play_range: Range<Duration>,
 }
 
 /// Accompaniment that grows when the player does well
@@ -134,7 +135,7 @@ impl MidiPlayer {
             play_along: PlayAlong::new(user_keyboard_range),
             band: Band::new(&song),
             held_back: Vec::new(),
-            play_from: Duration::ZERO,
+            play_range: Duration::ZERO..Duration::MAX,
             song,
             separate_channels,
         };
@@ -184,7 +185,8 @@ impl MidiPlayer {
                     messages.extend(message.map(|message| (u4::new(channel), message)));
                 }
                 PlayerConfig::Human => {
-                    if event.timestamp >= self.play_from {
+                    let is_on = matches!(event.message, MidiMessage::NoteOn { .. });
+                    if !is_on || self.play_range.contains(&event.timestamp) {
                         let wait_from = event.timestamp + lead_in + patience(&self.song, event);
                         self.play_along.file_midi_event(&event.message, wait_from);
                     }
@@ -237,9 +239,13 @@ impl MidiPlayer {
         }
     }
 
-    /// The player does not have to play anything before this moment of the song
-    pub fn set_play_from(&mut self, time: Duration) {
-        self.play_from = time;
+    /// The player does not have to play anything that starts outside of this part of the song
+    pub fn set_play_range(&mut self, range: Range<Duration>) {
+        self.play_range = range;
+    }
+
+    pub fn play_range(&self) -> &Range<Duration> {
+        &self.play_range
     }
 
     pub fn band_feedback(&mut self, feedback: &[Feedback]) {

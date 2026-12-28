@@ -32,6 +32,19 @@ impl NoteList {
     fn len(&self) -> usize {
         self.inner.len()
     }
+
+    /// The same list without the notes that are not wanted
+    pub fn filtered(&self, keep: impl Fn(&MidiNote) -> bool) -> Self {
+        let notes: Vec<_> = self
+            .inner
+            .iter()
+            .filter(|note| keep(note))
+            .cloned()
+            .collect();
+        Self {
+            inner: notes.into(),
+        }
+    }
 }
 
 pub struct WaterfallRenderer {
@@ -83,6 +96,16 @@ impl WaterfallRenderer {
         self.notes = NoteList {
             inner: notes.into(),
         };
+        self.resize(config, layout);
+    }
+
+    pub fn set_note_list(
+        &mut self,
+        notes: NoteList,
+        config: &Config,
+        layout: piano_layout::KeyboardLayout,
+    ) {
+        self.notes = notes;
         self.resize(config, layout);
     }
 

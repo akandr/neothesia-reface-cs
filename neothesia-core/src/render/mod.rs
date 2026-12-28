@@ -18,4 +18,4 @@ pub use note_labels::NoteLabels;
 pub use party_stage::{Backdrop, Burst, DemoStyle, HeldKey, PartyStageRenderer, StageFrame};
 pub use quad::{QuadInstance, QuadRenderer, QuadRendererFactory};
 pub use text::{TextAlign, TextRenderer, TextRendererFactory, glyphon};
-pub use waterfall::{LiveWaterfallRenderer, WaterfallRenderer};
+pub use waterfall::{LiveWaterfallRenderer, NoteList, WaterfallRenderer};

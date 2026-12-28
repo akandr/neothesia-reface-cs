@@ -72,6 +72,10 @@ impl NoteLabels {
         }
     }
 
+    pub fn set_notes(&mut self, notes: &NoteList) {
+        self.notes = notes.clone();
+    }
+
     pub fn set_pos(&mut self, pos: Point<f32>) {
         self.pos = pos;
     }

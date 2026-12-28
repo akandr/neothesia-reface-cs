@@ -78,8 +78,8 @@ pub mod menu {
 
     pub fn practice() -> String {
         match LOCAL.as_str() {
-            "pl" => "Ćwicz".into(),
-            _ => "Practice".into(),
+            "pl" => "Trudne miejsca".into(),
+            _ => "Hard parts".into(),
         }
     }
 

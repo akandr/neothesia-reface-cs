@@ -2,8 +2,10 @@
 
 /// Seconds of thinking that count as a mistake
 const HESITATION: f32 = 1.5;
-/// Seconds of the song before the part, to see what is coming
-pub const RUN_UP: f32 = 1.0;
+/// Seconds to get ready before the part, the same as before a song
+pub const RUN_UP: f32 = 3.0;
+/// Notes at the very edge of a part belong to the bar that they start
+pub const EDGE: f32 = 0.02;
 const SPEEDS: [f32; 4] = [0.5, 0.7, 0.85, 1.0];
 /// Nobody should get stuck in one place
 const MAX_PASSES: u32 = 10;

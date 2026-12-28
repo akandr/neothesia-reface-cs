@@ -263,7 +263,8 @@ fn tile(
     color: [u8; 3],
 ) -> Option<TileAction> {
     let id = |part: &str| nuon::Id::hash((&song.path, part));
-    let (practice_w, practice_h) = (74.0, 28.0);
+    // Next to the dots of difficulty
+    let (practice_w, practice_h) = ((w - 204.0).min(116.0), 28.0);
     let practice_pos = (w - practice_w - 12.0, TILE_H - practice_h - 12.0);
 
     // The one on top has to be the first to ask
@@ -367,7 +368,7 @@ fn tile(
             .build(ui);
         nuon::label()
             .text(locals::menu::practice())
-            .font_size(15.0)
+            .font_size(if practice_w < 104.0 { 11.0 } else { 13.0 })
             .bold(true)
             .pos(practice_pos.0, practice_pos.1)
             .size(practice_w, practice_h)
