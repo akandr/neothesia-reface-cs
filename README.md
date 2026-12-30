@@ -73,6 +73,9 @@ Every player has a name, a character and a hat. Up to six players can be added o
 and removed there with everything they have earned. Stars unlock three more characters (at 6, 20 and 40) and
 six hats (the first one at 3).
 
+Speed under the song list slows all songs down to 30% or speeds them up to 150%, in steps of 10%. The setting
+stays until it is changed back and is shown on the screen while a song plays. Stars count the same at any speed.
+
 ![Songs](assets/screenshots/songs.jpg)
 
 ### Practice

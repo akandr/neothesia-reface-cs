@@ -83,6 +83,13 @@ pub mod menu {
         }
     }
 
+    pub fn tempo(percent: u32) -> String {
+        match LOCAL.as_str() {
+            "pl" => format!("Tempo {percent}%"),
+            _ => format!("Speed {percent}%"),
+        }
+    }
+
     /// For somebody who has no name yet
     pub fn player(id: usize) -> String {
         match LOCAL.as_str() {

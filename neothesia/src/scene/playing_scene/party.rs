@@ -268,6 +268,8 @@ pub struct Party {
     boss: Option<Boss>,
     duet: Option<Duet>,
     practice: Option<PracticeStatus>,
+    /// 1.0 is the speed the song was written in
+    tempo: f32,
     /// Good news to show with the results
     news: Vec<String>,
     can_practice: bool,
@@ -325,7 +327,7 @@ macro_rules! art {
     };
 }
 
-fn practice_panel(ui: &mut nuon::Ui, win_w: f32, practice: &PracticeStatus) {
+fn practice_panel(ui: &mut nuon::Ui, win_w: f32, practice: &PracticeStatus, tempo: f32) {
     let (w, h) = (320.0, 74.0);
     let (x, y) = ((win_w - w) / 2.0, 82.0);
     nuon::quad()
@@ -336,7 +338,8 @@ fn practice_panel(ui: &mut nuon::Ui, win_w: f32, practice: &PracticeStatus) {
         .border_color([255, 146, 81])
         .border_width(3.0)
         .build(ui);
-    let text = locals::party::practice_status(practice.part, (practice.speed * 100.0) as u32);
+    let speed = (practice.speed * tempo * 100.0).round() as u32;
+    let text = locals::party::practice_status(practice.part, speed);
     nuon::label()
         .text(text)
         .font_size(20.0)
@@ -417,6 +420,7 @@ impl Party {
             boss: None,
             duet: None,
             practice: None,
+            tempo: ctx.config.speed_multiplier(),
             news: Vec::new(),
             can_practice: false,
         }
@@ -573,6 +577,7 @@ impl Party {
 
         self.time += delta;
         self.width = win.width;
+        self.tempo = ctx.config.speed_multiplier();
         self.since_hit += delta;
         if let Some(boss) = &mut self.boss {
             boss.since_hit += delta;
@@ -722,8 +727,14 @@ impl Party {
         };
 
         if let Some(practice) = &self.practice {
-            practice_panel(ui, w, practice);
+            practice_panel(ui, w, practice, self.tempo);
             return;
+        }
+        // Nobody should wonder why the song drags
+        if (self.tempo - 1.0).abs() > 0.01 && !self.is_showing_results() {
+            let y = if self.duet.is_some() { 150.0 } else { 82.0 };
+            let text = locals::menu::tempo((self.tempo * 100.0).round() as u32);
+            label(ui, 10.0, y, 20.0, [255, 170, 60], text);
         }
         if self.is_demo() && self.score.is_crashed() && !self.is_showing_results() {
             guru_meditation(ui, w, self.time, self.score.misses);

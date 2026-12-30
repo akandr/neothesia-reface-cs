@@ -32,6 +32,9 @@ const COLORS: [[u8; 3]; 8] = [
 ];
 const TILE_H: f32 = 104.0;
 const GAP: f32 = 12.0;
+/// What the buttons of the shelf reach, the arrow keys go further
+const TEMPO: std::ops::RangeInclusive<f32> = 0.3..=1.5;
+const TEMPO_W: f32 = 190.0;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum TileAction {
@@ -58,6 +61,54 @@ pub fn choose_folder(data: &mut UiState, ctx: &Context) -> BoxFuture<MsgFn> {
         }
         data.is_loading = false;
     })
+}
+
+/// Slower for learning, it stays until changed back
+fn tempo(ctx: &mut Context, ui: &mut nuon::Ui) {
+    let (side, h) = (38.0, 30.0);
+    let now = ctx.config.speed_multiplier();
+    let button = |x: f32, radius: [f32; 4], icon: &'static str| {
+        nuon::button()
+            .x(x)
+            .size(side, h)
+            .color([17, 17, 17, 150])
+            .hover_color([60, 60, 70])
+            .preseed_color([80, 80, 90])
+            .border_radius(radius)
+            .icon(icon)
+    };
+
+    let mut step = 0.0;
+    if button(0.0, [8.0, 0.0, 0.0, 8.0], icons::minus_icon()).build(ui) {
+        step = -0.1;
+    }
+    if button(TEMPO_W - side, [0.0, 8.0, 8.0, 0.0], icons::plus_icon()).build(ui) {
+        step = 0.1;
+    }
+    if step != 0.0 {
+        let tempo = (now + step).clamp(*TEMPO.start(), *TEMPO.end());
+        ctx.config.set_speed_multiplier(tempo);
+        ctx.config.save();
+    }
+
+    nuon::quad()
+        .x(side)
+        .size(TEMPO_W - side * 2.0, h)
+        .color([17, 17, 17, 150])
+        .build(ui);
+    let is_changed = (now - 1.0).abs() > 0.01;
+    nuon::label()
+        .text(locals::menu::tempo((now * 100.0).round() as u32))
+        .font_size(14.0)
+        .bold(is_changed)
+        .x(side)
+        .size(TEMPO_W - side * 2.0, h)
+        .color(if is_changed {
+            [255, 170, 60]
+        } else {
+            [255, 255, 255]
+        })
+        .build(ui);
 }
 
 fn refresh(ctx: &mut Context) {
@@ -150,6 +201,9 @@ impl super::MenuScene {
                 self.futures.push(choose_folder(&mut self.state, ctx));
             }
         });
+        nuon::translate()
+            .pos(win_w - margin - TEMPO_W, win_h - 40.0)
+            .build(ui, |ui| tempo(ctx, ui));
     }
 
     pub fn leave_songs(&mut self, ctx: &mut Context) {
